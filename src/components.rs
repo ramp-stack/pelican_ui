@@ -1,23 +1,19 @@
+pub mod selector;
+pub use selector::{Selector, SelectorItem, SelectorAction, SelectionInput};
 pub mod button;
 pub mod avatar;
 pub mod list_item;
 pub mod text;
-
 mod media;
 pub use media::{Photo, PhotoView, Video, VideoView, NewVideo, AttachButton, VideoClip};
-
 mod alert;
 pub use alert::Alert;
-
 mod text_input;
 pub use text_input::{TextInput, TextInputEvent, SubmitFn, ValidFn};
-
 mod radio;
 pub use radio::RadioSelector;
-
 mod checkbox;
 pub use checkbox::{Checkbox, CheckboxList};
-
 mod slider;
 pub use slider::Slider;
 mod toggle;
@@ -26,32 +22,28 @@ mod images;
 pub use images::*;
 mod shapes;
 pub use shapes::*;
-
 mod qr_code;
 pub use qr_code::QRCode;
-
 mod qr_scanner;
 pub use qr_scanner::{QRCodeScanner, QrCodeFound};
-
 mod data_item;
 pub use data_item::DataItem;
-
 mod numerical_input;
 pub use numerical_input::*;
-
 mod keypad;
 pub use keypad::Keypad;
-
 mod messages;
 pub use messages::*;
 mod typing;
 pub use typing::TypingIndicator;
-
 mod searchbar;
 pub use searchbar::{SearchBar, SearchbarEvent};
-
 mod sticker;
 pub use sticker::{Sticker, StickerView, StickerPack, StickerPackAction};
-
 mod gif;
 pub use gif::{Gifs, Gif, GifPlayer, GifBatch, GifError};
+mod media_pages;
+pub use media_pages::{
+    PhotoPageView, FittedPhoto, MediaBadge, PlaybackView, PlaybackAction, ScrubPhase,
+    PlaybackBadge, PlaybackCallback, CameraView,
+};

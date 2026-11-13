@@ -1,5 +1,6 @@
 use prism::drawable::{
-    Drawable, Component, LayoutTree, Rect, Instruction, Item, Color as CanvasColor, Text as PrismText,
+    Drawable, Component, LayoutTree, Rect, Instruction, Item, Color as CanvasColor,
+    Text as PrismText,
 };
 use prism::drawable::text::{Align, Span, Text as BasicText};
 use prism::drawable::shape::{Shape as CanvasShape, Variant as ShapeType};
@@ -24,8 +25,14 @@ use crate::components::{Rectangle, TextInputEvent};
 use crate::theme::{Theme, Color};
 
 #[derive(Clone, Copy, Debug)]
-pub enum TextStyle { Heading, Primary, Secondary, Error, Keyboard, Label(Color) }
-
+pub enum TextStyle {
+    Heading,
+    Primary,
+    Secondary,
+    Error,
+    Keyboard,
+    Label(Color),
+}
 impl TextStyle {
     pub fn get(&self, theme: &Theme) -> (Color, prism::drawable::text::Font) {
         let heading = theme.fonts().get_font(FontStyle::Heading).unwrap();
@@ -48,8 +55,22 @@ impl TextStyle {
 pub struct Text {
     inner: PrismText,
 }
-
 impl Text {
+    pub fn playback_time(theme: &Theme, seconds: u64) -> Self {
+        let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+        let text = match h {0 => format!("{m}:{s:02}"), _ => format!("{h}:{m:02}:{s:02}"),};
+        {
+            let text: &str = &text;
+
+            let (color, font) = TextStyle::Secondary.get(theme);
+            let size = theme.fonts().get_size(TextSize::Sm);
+            let mut inner = PrismText::new(text, font, size, color.into(), Align::Left);
+            inner.spans[0].line_height = Some(size * 1.25);
+            inner.max_lines = None;
+            Text { inner }
+        }
+        .fit()
+    }
     pub fn new(theme: &Theme, text: &str, text_size: TextSize, style: TextStyle, align: Align, max_lines: Option<u32>) -> Self {
         let (color, font) = style.get(theme);
         let size = theme.fonts().get_size(text_size);
@@ -60,12 +81,16 @@ impl Text {
     }
 
     pub fn default(theme: &Theme, text: &str) -> Self {
-        Self::new(theme, text, TextSize::H4, TextStyle::Heading, Align::Center, None)
+        let (color, font) = TextStyle::Heading.get(theme);
+        let size = theme.fonts().get_size(TextSize::H4);
+        let mut inner = PrismText::new(text, font, size, color.into(), Align::Center);
+        inner.spans[0].line_height = Some(size * 1.25);
+        inner.max_lines = None;
+        Text { inner }
     }
 
     pub fn fit(mut self) -> Self {self.inner = self.inner.fit(); self}
 }
-
 impl Drawable for Text {
     fn request_width(&mut self) -> (f32, f32) {
         let (min, max) = self.inner.request_width();
@@ -75,9 +100,7 @@ impl Drawable for Text {
         (min, max.ceil())
     }
 
-    fn request_height(&mut self, width: f32) -> (f32, f32) {
-        self.inner.request_height(width)
-    }
+    fn request_height(&mut self, width: f32) -> (f32, f32) {self.inner.request_height(width)}
 
     fn draw(&self, layout: &LayoutTree, offset: (f32, f32), bound: Rect) -> Vec<Instruction> {
         self.inner.draw(layout, offset, bound)
@@ -87,13 +110,12 @@ impl Drawable for Text {
         self.inner.event(ctx, layout, event);
     }
 }
-
 impl Deref for Text {
     type Target = BasicText;
-    fn deref(&self) -> &Self::Target { &self.inner }
+    fn deref(&self) -> &Self::Target {&self.inner}
 }
 impl DerefMut for Text {
-    fn deref_mut(&mut self) -> &mut Self::Target { &mut self.inner }
+    fn deref_mut(&mut self) -> &mut Self::Target {&mut self.inner}
 }
 
 #[derive(Clone, Debug)]
@@ -117,100 +139,119 @@ impl TextEditor {
         let magnifier = Magnifier::new(theme, style, (*built.inner).clone());
         Self {
             content: Bin(Stack::start(), (built, TextCursor::new(theme, style, size), magnifier)),
-            scrub: Scrub::default(), default_span, dirty: Timer::default(),
-            blink: Timer::default(), caret_visible: true,
-            caret_state: (false, None, None), window_focused: true,
+            scrub: Scrub::default(),
+            default_span,
+            dirty: Timer::default(),
+            blink: Timer::default(),
+            caret_visible: true,
+            caret_state: (false, None, None),
+            window_focused: true,
         }
     }
 
     pub fn default(theme: &Theme) -> Self {
-        Self::new(theme, Uuid::new_v4(), "", TextSize::Md, TextStyle::Primary, Align::Left)
+        let id: Uuid = Uuid::new_v4();
+        let text: &str = "";
+        let size: TextSize = TextSize::Md;
+        let style: TextStyle = TextStyle::Primary;
+
+        let mut built = Text::new(theme, "", size, style, Align::Left, None);
+        built.inner.id = id;
+        let default_span = built.inner.spans[0].clone();
+        built.inner.spans[0].text = text.to_string();
+        built.inner.cursor = Some(text.len());
+        let magnifier = Magnifier::new(theme, style, (*built.inner).clone());
+        Self {
+            content: Bin(Stack::start(), (built, TextCursor::new(theme, style, size), magnifier)),
+            scrub: Scrub::default(),
+            default_span,
+            dirty: Timer::default(),
+            blink: Timer::default(),
+            caret_visible: true,
+            caret_state: (false, None, None),
+            window_focused: true,
+        }
     }
 
     pub fn display_cursor(&mut self, display: bool) {
         let inner = &mut self.content.1.0.inner;
         inner.focused = display;
-        if !display {
-            inner.anchor = None;
-            self.scrub = Scrub::default();
-        }
+        if !display {inner.anchor = None; self.scrub = Scrub::default();}
         self.sync();
     }
 
     pub fn id(&self) -> Uuid {self.content.1.0.inner.id}
     pub fn value(&self) -> Cow<'_, str> {
         match self.content.1.0.inner.spans.as_slice() {
-            [] => Cow::Borrowed(""), [span] => Cow::Borrowed(&span.text),
+            [] => Cow::Borrowed(""),
+            [span] => Cow::Borrowed(&span.text),
             spans => Cow::Owned(spans.iter().map(|span| span.text.as_str()).collect()),
         }
     }
 
     pub fn insert(&mut self, ctx: &mut Context, text: &str) {
-        if text.is_empty() { return; }
+        if text.is_empty() {return;}
         let anchor = self.content.1.0.inner.anchor.take();
         let value = self.value();
-        let cursor = Self::clamp_to_boundary(&value, self.cursor.unwrap_or(value.len()));
-        let anchor = Self::clamp_to_boundary(&value, anchor.unwrap_or(cursor));
+        let cursor = TextEditor::clamp_to_boundary(&value, self.cursor.unwrap_or(value.len()));
+        let anchor = TextEditor::clamp_to_boundary(&value, anchor.unwrap_or(cursor));
         let index = cursor.min(anchor);
         self.delete_range(index..cursor.max(anchor));
         let inner = &mut self.content.1.0.inner;
-        if inner.spans.is_empty() { inner.spans.push(self.default_span.clone()); }
+        if inner.spans.is_empty() {inner.spans.push(self.default_span.clone());}
         let mut offset = index;
         for span in &mut inner.spans {
-            if offset <= span.text.len() {
-                span.text.insert_str(offset, text);
-                break;
-            }
+            if offset <= span.text.len() {span.text.insert_str(offset, text); break;}
             offset -= span.text.len();
         }
         inner.cursor = Some(index + text.len());
-        self.changed(ctx);
+        self.notify_change(ctx);
     }
 
     pub fn delete_back(&mut self, ctx: &mut Context) {
         let anchor = self.content.1.0.inner.anchor.take();
         let value = self.value();
-        let cursor = Self::clamp_to_boundary(&value, self.cursor.unwrap_or(value.len()));
-        let anchor = Self::clamp_to_boundary(&value, anchor.unwrap_or(cursor));
-        let range = if anchor != cursor {anchor.min(cursor)..anchor.max(cursor)} else {
-            let Some((start, _)) = value[..cursor].grapheme_indices(true).next_back() else {return};
+        let cursor = TextEditor::clamp_to_boundary(&value, self.cursor.unwrap_or(value.len()));
+        let anchor = TextEditor::clamp_to_boundary(&value, anchor.unwrap_or(cursor));
+        let range = if anchor != cursor {
+            anchor.min(cursor)..anchor.max(cursor)
+        } else {
+            let Some((start, _)) = value[..cursor].grapheme_indices(true).next_back() else {return;};
             start..cursor
         };
         self.delete_range(range);
-        self.changed(ctx);
+        self.notify_change(ctx);
     }
 
     pub fn set_text(&mut self, ctx: &mut Context, text: &str) {
         self.content.1.0.inner.anchor = None;
-        if self.value() == text { self.sync(); return; }
+        if self.value() == text {self.sync(); return;}
         let inner = &mut self.content.1.0.inner;
-        if inner.spans.is_empty() { inner.spans.push(self.default_span.clone()); }
+        if inner.spans.is_empty() {inner.spans.push(self.default_span.clone());}
         inner.spans.truncate(1);
         inner.spans[0].text = text.to_string();
         inner.cursor = Some(text.len());
-        self.changed(ctx);
+        self.notify_change(ctx);
     }
 
     pub fn pointer_pressed(&mut self, pos: (f32, f32)) {
         self.place_cursor(pos);
         self.scrub = Scrub {
-            pressed: true, timer: Timer::new(Duration::from_millis(300)), pointer: pos,
+            pressed: true,
+            timer: Timer::new(Duration::from_millis(300)),
+            pointer: pos,
             ..Scrub::default()
         };
         self.sync();
     }
 
     pub fn pointer_moved(&mut self, pos: Option<(f32, f32)>, delta: Option<(f32, f32)>, is_mobile: bool) {
-        if !self.scrub.pressed { return; }
+        if !self.scrub.pressed {return;}
 
         let step = match (delta, pos) {
             (Some(d), _) => d,
             (None, Some(p)) => (p.0 - self.scrub.pointer.0, p.1 - self.scrub.pointer.1),
-            (None, None) => {
-                self.scrub = Scrub::default();
-                self.sync();
-                return;
-            }
+            (None, None) => {self.scrub = Scrub::default(); self.sync(); return;}
         };
         self.scrub.pointer = (self.scrub.pointer.0 + step.0, self.scrub.pointer.1 + step.1);
         self.scrub.moved = (self.scrub.moved.0 + step.0, self.scrub.moved.1 + step.1);
@@ -218,11 +259,8 @@ impl TextEditor {
         let distance = self.scrub.moved.0.hypot(self.scrub.moved.1);
 
         if !self.scrub.active {
-            if is_mobile {
-                if distance > 10.0 { self.scrub = Scrub::default(); }
-                return;
-            }
-            if distance < 3.0 { return; }
+            if is_mobile {if distance > 10.0 {self.scrub = Scrub::default();} return;}
+            if distance < 3.0 {return;}
             self.scrub.active = true;
             self.scrub.timer.cancel();
         }
@@ -232,19 +270,16 @@ impl TextEditor {
         self.sync();
     }
 
-    pub fn pointer_released(&mut self) {
-        self.scrub = Scrub::default();
-        self.sync();
-    }
+    pub fn pointer_released(&mut self) {self.scrub = Scrub::default(); self.sync();}
 
-    fn changed(&mut self, ctx: &mut Context) {
+    pub fn notify_change(&mut self, ctx: &mut Context) {
         self.dirty.cancel();
         self.blink.cancel();
         self.sync();
         ctx.emit(TextInputEvent::Changed { id: self.id(), value: self.value().into_owned() });
     }
 
-    fn delete_range(&mut self, range: Range<usize>) {
+    pub fn delete_range(&mut self, range: Range<usize>) {
         let inner = &mut self.content.1.0.inner;
         let mut offset = 0;
         for span in &mut inner.spans {
@@ -257,20 +292,24 @@ impl TextEditor {
         inner.cursor = Some(range.start);
     }
 
-    fn clamp_to_boundary(text: &str, index: usize) -> usize {
+    pub fn clamp_to_boundary(text: &str, index: usize) -> usize {
         let mut index = index.min(text.len());
-        while !text.is_char_boundary(index) { index -= 1; }
+        while !text.is_char_boundary(index) {index -= 1;}
         index
     }
 
-    fn place_cursor(&mut self, pos: (f32, f32)) { self.content.1.0.inner.cursor_click(pos.0, pos.1); }
+    pub fn place_cursor(&mut self, pos: (f32, f32)) {
+        self.content.1.0.inner.cursor_click(pos.0, pos.1);
+    }
 
-    fn sync(&mut self) {
+    pub fn sync(&mut self) {
         if let Some(cursor) = self.content.1.0.inner.cursor {
-            self.content.1.0.inner.cursor = Some(Self::clamp_to_boundary(&self.value(), cursor));
+            self.content.1.0.inner.cursor =
+                Some(TextEditor::clamp_to_boundary(&self.value(), cursor));
         }
         if let Some(anchor) = self.content.1.0.inner.anchor {
-            self.content.1.0.inner.anchor = Some(Self::clamp_to_boundary(&self.value(), anchor));
+            self.content.1.0.inner.anchor =
+                Some(TextEditor::clamp_to_boundary(&self.value(), anchor));
         }
 
         let (text, caret, magnifier) = &mut self.content.1;
@@ -278,7 +317,8 @@ impl TextEditor {
         // AppKit draws selection but its insertion point is transparent. Mobile
         // overlays draw their own caret, so only macOS needs the custom one.
         let custom_cursor = cfg!(target_os = "macos");
-        let enabled = custom_cursor && self.window_focused && inner.focused && inner.cursor.is_some()
+        let enabled = custom_cursor && self.window_focused && inner.focused
+            && inner.cursor.is_some()
             && inner.anchor.is_none_or(|anchor| inner.cursor == Some(anchor));
         let state = (enabled, inner.cursor, inner.anchor);
         if enabled {
@@ -286,10 +326,7 @@ impl TextEditor {
                 self.caret_visible = true;
                 self.blink.reset(Duration::from_millis(500));
             }
-        } else {
-            self.blink.cancel();
-            self.caret_visible = false;
-        }
+        } else {self.blink.cancel(); self.caret_visible = false;}
         self.caret_state = state;
         caret.1.display(enabled && self.caret_visible);
         // Native overlays still own the selection magnifier.
@@ -297,7 +334,6 @@ impl TextEditor {
         magnifier.text = inner.clone();
     }
 }
-
 impl Drawable for TextEditor {
     fn request_width(&mut self) -> (f32, f32) {self.content.request_width()}
     fn request_height(&mut self, width: f32) -> (f32, f32) {
@@ -324,9 +360,7 @@ impl Drawable for TextEditor {
                 MouseState::Pressed(MouseButton::Left) => {
                     if let Some(position) = mouse.position {self.pointer_pressed(position);}
                 }
-                MouseState::Moved => {
-                    self.pointer_moved(mouse.position, None, ctx.window.is_mobile)
-                }
+                MouseState::Moved => self.pointer_moved(mouse.position, None, ctx.window.is_mobile),
                 MouseState::Scroll(x, y) if ctx.window.is_mobile => {
                     self.pointer_moved(mouse.position, Some((-x, -y)), ctx.window.is_mobile);
                 }
@@ -334,11 +368,24 @@ impl Drawable for TextEditor {
                 _ => {}
             }
         } else if let Some(KeyboardEvent {
-            state: KeyboardState::Pressed | KeyboardState::Repeated, key, ..
+            state: KeyboardState::Pressed | KeyboardState::Repeated,
+            key,
+            modifiers,
         }) = event.downcast_ref()
         {
+            // Composers consume attachment paste upstream; ordinary text fields
+            // still insert standalone links forwarded by the native editor.
+            if modifiers.control || modifiers.supermeta {
+                if matches!(key, Key::Character(c) if c.eq_ignore_ascii_case("v"))
+                    && let Some(prism::hardware::Data::Text(text)) = ctx.hardware.get_clipboard()
+                {
+                    self.insert(ctx, &text);
+                }
+                return;
+            }
             match key {
-                Key::Character(c) => self.insert(ctx, c), Key::Enter => self.insert(ctx, "\n"),
+                Key::Character(c) => self.insert(ctx, c),
+                Key::Enter => self.insert(ctx, "\n"),
                 Key::Space => self.insert(ctx, " "),
                 Key::Delete | Key::Backspace => self.delete_back(ctx),
                 _ => {}
@@ -356,14 +403,16 @@ impl Drawable for TextEditor {
         let focused = self.focused;
         self.content.event(ctx, sized, event);
         if !focused && self.focused {ctx.emit(TextInputEvent::Focus {id: self.id()});}
-        if self.value() != value {self.changed(ctx);}
-        else if self.cursor != cursor || self.anchor != anchor || self.focused != focused {self.sync();}
+        if self.value() != value {
+            self.notify_change(ctx);
+        } else if self.cursor != cursor || self.anchor != anchor || self.focused != focused {
+            self.sync();
+        }
     }
 
     fn changed(&mut self) -> ListenFuture<'_> {
-        let (content, dirty, scrub, blink) = (
-            &mut self.content, &mut self.dirty, &mut self.scrub, &mut self.blink,
-        );
+        let (content, dirty, scrub, blink) =
+            (&mut self.content, &mut self.dirty, &mut self.scrub, &mut self.blink);
         Box::pin(ChangeHandler::select(vec![
             Box::pin(async move {
                 let callback = Component::listen(content).await;
@@ -374,7 +423,7 @@ impl Drawable for TextEditor {
             Box::pin(async move {
                 dirty.next().await;
                 Box::new(|target: &mut dyn Any, ctx: &mut Context| {
-                    target.downcast_mut::<Self>().unwrap().changed(ctx);
+                    target.downcast_mut::<Self>().unwrap().notify_change(ctx);
                 }) as ListenCallback
             }),
             Box::pin(async move {
@@ -398,12 +447,10 @@ impl Drawable for TextEditor {
         ]))
     }
 }
-
 impl Deref for TextEditor {
     type Target = BasicText;
-    fn deref(&self) -> &Self::Target { &self.content.1.0.inner }
+    fn deref(&self) -> &Self::Target {&self.content.1.0.inner}
 }
-
 impl DerefMut for TextEditor {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.dirty.reset(Duration::ZERO);
@@ -413,7 +460,6 @@ impl DerefMut for TextEditor {
 
 #[derive(Component, Debug, Clone)]
 pub struct TextCursor(Stack, Opt<Rectangle>);
-
 impl TextCursor {
     pub fn new(theme: &Theme, style: TextStyle, size: TextSize) -> Self {
         let (color, _) = style.get(theme);
@@ -422,12 +468,13 @@ impl TextCursor {
             Stack::new(
                 Offset::Start, Offset::End, Size::Static(2.0), Size::Static(size),
                 Padding::default(),
-            ), Opt::new(Rectangle::new(color, 0.0, None), true),
+            ),
+            Opt::new(Rectangle::new(color, 0.0, None), true),
         )
     }
 
-    pub fn x_offset(&mut self) -> &mut Offset { &mut self.0.0 }
-    pub fn y_offset(&mut self) -> &mut Offset { &mut self.0.1 }
+    pub fn x_offset(&mut self) -> &mut Offset {&mut self.0.0}
+    pub fn y_offset(&mut self) -> &mut Offset {&mut self.0.1}
 }
 
 #[derive(Debug, Clone)]
@@ -438,17 +485,18 @@ pub struct Magnifier {
     outline: CanvasColor,
     cursor: CanvasColor,
 }
-
 impl Magnifier {
-    fn new(theme: &Theme, style: TextStyle, text: BasicText) -> Self {
+    pub fn new(theme: &Theme, style: TextStyle, text: BasicText) -> Self {
         let colors = theme.colors();
         Magnifier {
-            text, active: false, background: colors.get(ptsd::Background::Secondary).into(),
-            outline: colors.get(ptsd::Outline::Secondary).into(), cursor: style.get(theme).0.into(),
+            text,
+            active: false,
+            background: colors.get(ptsd::Background::Secondary).into(),
+            outline: colors.get(ptsd::Outline::Secondary).into(),
+            cursor: style.get(theme).0.into(),
         }
     }
 }
-
 impl Drawable for Magnifier {
     fn request_width(&mut self) -> (f32, f32) {(0.0, f32::MAX)}
     fn request_height(&mut self, width: f32) -> (f32, f32) {
@@ -458,7 +506,7 @@ impl Drawable for Magnifier {
     }
 
     fn draw(&self, _sized: &LayoutTree, offset: (f32, f32), _bound: Rect) -> Vec<Instruction> {
-        if !self.active || self.text.cursor.is_none() { return vec![]; }
+        if !self.active || self.text.cursor.is_none() {return vec![];}
         let Some(span) = self.text.spans.first() else { return vec![] };
 
         let line_h = span.line_height.unwrap_or(span.font_size * 1.25);
@@ -477,27 +525,39 @@ impl Drawable for Magnifier {
         zoomed.scale(1.5);
 
         let rect = |x: f32, y: f32, w: f32, h: f32, stroke: f32, radius: f32, color: CanvasColor| {
-            Instruction {
-                offset: (x, y), bound: (x, y, w, h),
-                item: Item::Shape(CanvasShape {
-                    stroke, width: w, height: h, angle: 0.0, color,
-                    variant: ShapeType::RoundedRectangle(radius),
-                }),
-            }
-        };
+                Instruction {
+                    offset: (x, y),
+                    bound: (x, y, w, h),
+                    item: Item::Shape(CanvasShape {
+                        stroke,
+                        width: w,
+                        height: h,
+                        angle: 0.0,
+                        color,
+                        variant: ShapeType::RoundedRectangle(radius),
+                    }),
+                }
+            };
 
         let band = (lens.0, center.1 - line_h * 1.5 / 2.0, w, line_h * 1.5);
 
         vec![
             rect(lens.0, lens.1, w, h, 0.0, 8.0, self.background),
             Instruction {
-                offset: (cursor_x - cx * 1.5, center.1 - focus_y * 1.5), bound: band,
+                offset: (cursor_x - cx * 1.5, center.1 - focus_y * 1.5),
+                bound: band,
                 item: Item::Text(zoomed),
             },
             rect(
-                cursor_x - 1.0, center.1 - line_h * 1.5 / 2.0, 2.0, line_h * 1.5, 0.0, 0.0,
+                cursor_x - 1.0,
+                center.1 - line_h * 1.5 / 2.0,
+                2.0,
+                line_h * 1.5,
+                0.0,
+                0.0,
                 self.cursor,
-            ), rect(lens.0, lens.1, w, h, 1.0, 8.0, self.outline),
+            ),
+            rect(lens.0, lens.1, w, h, 1.0, 8.0, self.outline),
         ]
     }
 }

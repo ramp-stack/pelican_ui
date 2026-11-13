@@ -12,9 +12,14 @@ use crate::theme::Theme;
 
 #[derive(Debug, Component, Clone)]
 pub struct DataItem(
-    Column, Text, Option<Text>, Option<Text>, Option<Table>, Option<ListItemGroup>, Option<QuickActions>,
+    Column,
+    Text,
+    Option<Text>,
+    Option<Text>,
+    Option<Table>,
+    Option<ListItemGroup>,
+    Option<QuickActions>,
 );
-
 impl DataItem {
     pub fn text(theme: &Theme, label: &str, secondary: Option<&str>, description: &str, quick_actions: Option<Vec<ActionData>>) -> Self {
         DataItem(
@@ -26,7 +31,9 @@ impl DataItem {
             Some(Text::new(
                 theme, description, TextSize::Sm, TextStyle::Secondary, Align::Left, None,
             )),
-            None, None, quick_actions.map(|actions| QuickActions::new(theme, Offset::Start, actions))
+            None,
+            None,
+            quick_actions.map(|actions| QuickActions::new(theme, Offset::Start, actions)),
         )
     }
 
@@ -35,7 +42,7 @@ impl DataItem {
             Column::new(16.0, Offset::Start, Size::Fill, Padding::default(), None),
             Text::new(theme, label, TextSize::H5, TextStyle::Heading, Align::Left, None).fit(),
             None, None, Some(Table::new(theme, table)), None,
-            quick_actions.map(|actions| QuickActions::new(theme, Offset::Start, actions))
+            quick_actions.map(|actions| QuickActions::new(theme, Offset::Start, actions)),
         )
     }
 
@@ -48,10 +55,12 @@ impl DataItem {
             description.filter(|text| !text.is_empty()).map(|text| {
                 Text::new(theme, text, TextSize::Sm, TextStyle::Secondary, Align::Left, None)
             }),
-            None, None,
+            None,
+            None,
             quick_actions.filter(|actions| !actions.is_empty())
                 .map(|actions| QuickActions::new(theme, Offset::Start, actions)),
-        ).with_list_items(theme, items)
+        )
+        .with_list_items(theme, items)
     }
 
     /// Add interactive rows before the actions of a text, table, or list data item.
@@ -63,19 +72,20 @@ impl DataItem {
 
 #[derive(Debug, Component, Clone)]
 struct Table(Column, Vec<Tabular>);
-
 impl Table {
-    fn new(theme: &Theme, items: Vec<(String, String)>) -> Self {
-        Table(Column::center(0.0), items.iter().map(|(name, data)| Tabular::new(theme, name, data)).collect())
+    pub fn new(theme: &Theme, items: Vec<(String, String)>) -> Self {
+        Table(
+            Column::center(0.0),
+            items.iter().map(|(name, data)| Tabular::new(theme, name, data)).collect(),
+        )
     }
 }
 
 #[derive(Debug, Component, Clone)]
 struct Tabular(Row, Text, Text);
-
 impl Tabular {
-    fn new(theme: &Theme, name: &str, data: &str) -> Self {
-        Tabular (
+    pub fn new(theme: &Theme, name: &str, data: &str) -> Self {
+        Tabular(
             Row::new(8.0, Offset::Start, Size::Fit, Padding(0.0, 4.0, 0.0, 4.0)),
             Text::new(theme, name, TextSize::Sm, TextStyle::Primary, Align::Left, Some(1)),
             Text::new(theme, data, TextSize::Sm, TextStyle::Primary, Align::Left, Some(1)).fit(),

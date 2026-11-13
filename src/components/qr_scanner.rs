@@ -33,7 +33,6 @@ pub struct QRCodeScanner {
     #[skip] form: Option<Uuid>,
     #[skip] initial: Timer,
 }
-
 impl QRCodeScanner {
     pub fn new(theme: &Theme, on_find: Box<dyn QrCodeFound>) -> Self {
         QRCodeScanner {
@@ -45,19 +44,18 @@ impl QRCodeScanner {
             last: None,
             on_find,
             camera: None,
-            form: None, initial: Timer::new(std::time::Duration::ZERO),
+            form: None,
+            initial: Timer::new(std::time::Duration::ZERO),
         }
     }
 
-    pub fn found(&self) -> Option<String> { self.found.clone() }
+    pub fn found(&self) -> Option<String> {self.found.clone()}
 }
-
 impl std::fmt::Debug for QRCodeScanner {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("QRCodeScanner").field("found", &self.found).finish()
     }
 }
-
 #[on_event]
 impl OnEvent<FormEvent> for QRCodeScanner {
     fn on(&mut self, _ctx: &mut Context, event: FormEvent) -> Vec<Box<dyn DynEvent>> {
@@ -65,27 +63,26 @@ impl OnEvent<FormEvent> for QRCodeScanner {
         prism::events![event]
     }
 }
-
 impl QRCodeScanner {
-    fn show(&mut self, image: Image) {
+    pub fn show(&mut self, image: Image) {
         // bardecoder needs at least one 5x5 block.
         let (width, height) = image.dimensions;
-        if width < 5 || height < 5 { return; }
+        if width < 5 || height < 5 {return;}
         if self.decoding.is_none() {
             let image = image.clone();
             self.decoding = Some(Task::spawn(move || {
                 let (width, height) = image.dimensions;
                 let pixels = image.as_ref();
-                if width < 5 || height < 5 {return None}
+                if width < 5 || height < 5 {return None;}
                 let pixels = ImageBuffer::<Rgba<u8>, _>::from_raw(width, height, pixels).unwrap();
                 let decode = |image: &ImageBuffer<Rgba<u8>, &[u8]>| {
-                    bardecoder::default_decoder().decode(image)
-                        .into_iter().flatten().find(|s| !s.is_empty())
+                    bardecoder::default_decoder().decode(image).into_iter().flatten()
+                        .find(|s| !s.is_empty())
                 };
                 decode(&pixels).or_else(|| {
                     let flipped = image::imageops::flip_horizontal(&pixels);
-                    let pixels = ImageBuffer::from_raw(width, height, flipped.as_raw().as_slice())
-                        .unwrap();
+                    let pixels =
+                        ImageBuffer::from_raw(width, height, flipped.as_raw().as_slice()).unwrap();
                     decode(&pixels)
                 })
             }));
@@ -93,12 +90,13 @@ impl QRCodeScanner {
         self.guide.1.display(false);
         self.guide.3.display(false);
         let layout = Stack::new(
-            Offset::Center, Offset::Center, Size::Static(300.0), Size::Static(300.0), Padding::default(),
+            Offset::Center, Offset::Center, Size::Static(300.0), Size::Static(300.0),
+            Padding::default(),
         );
         self.preview = Some(Bin(layout, image));
     }
 
-    fn error(&mut self, error: String) {
+    pub fn error(&mut self, error: String) {
         self.decoding = None;
         self.preview = None;
         self.camera = None;
@@ -143,7 +141,8 @@ impl OnChange<Option<String>> for QRCodeScanner {
     fn on_change(&mut self, ctx: &mut Context, found: Option<String>) {
         self.decoding = None;
         self.found = found;
-        if let Some(code) = self.found.clone() && self.last.as_ref() != Some(&code) {
+        if let Some(code) = self.found.clone() && self.last.as_ref() != Some(&code)
+        {
             self.last = Some(code.clone());
             self.preview = None;
             self.camera = None;
@@ -158,15 +157,14 @@ impl OnChange<Option<String>> for QRCodeScanner {
 
 #[derive(Debug, Component, Clone)]
 struct QRGuide(Stack, Opt<Rectangle>, Rectangle, Opt<Message>);
-
 impl QRGuide {
-    fn new(theme: &Theme) -> Self {
+    pub fn new(theme: &Theme) -> Self {
         let background = theme.colors().get(ptsd::Background::Secondary);
         let outline = theme.colors().get(ptsd::Outline::Secondary);
         QRGuide(
             Stack::new(
-                Offset::Center, Offset::Center,
-                Size::Static(308.0), Size::Static(308.0), Padding::default(),
+                Offset::Center, Offset::Center, Size::Static(308.0), Size::Static(308.0),
+                Padding::default(),
             ),
             Opt::new(Rectangle::new(background, 8.0, None), true),
             Rectangle::new(Color::transparent(), 8.0, Some((4.0, outline))),
@@ -177,12 +175,12 @@ impl QRGuide {
 
 #[derive(Debug, Component, Clone)]
 struct Message(Column, Icon, Text);
-
 impl Message {
-    fn new(theme: &Theme, icon: Icons, msg: &str) -> Self {
-        Message(Column::center(4.0),
+    pub fn new(theme: &Theme, icon: Icons, msg: &str) -> Self {
+        Message(
+            Column::center(4.0),
             Icon::new(theme, icon, Some(theme.colors().get(ptsd::Text::Heading)), 48.0),
-            Text::new(theme, msg, TextSize::Sm, TextStyle::Secondary, Align::Left, None).fit()
+            Text::new(theme, msg, TextSize::Sm, TextStyle::Secondary, Align::Left, None).fit(),
         )
     }
 }

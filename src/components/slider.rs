@@ -28,16 +28,29 @@ impl Slider {
 
         let theme = theme.clone();
         let callback = Box::new(move |ctx: &mut Context, p: f32| (on_change)(ctx, &theme, p));
-        Slider(Column::start(8.0), label, description, interactions::Slider::new(
-            start, background, foreground, handle, callback,
-        ))
+        Slider(
+            Column::start(8.0), label, description,
+            interactions::Slider::new(start, background, foreground, handle, callback),
+        )
     }
+
+    pub fn current_value(&self) -> f32 {self.3.value}
 
     pub fn value(&mut self) -> &mut f32 {&mut self.3.value}
 
     pub fn default(theme: &Theme) -> Self {
-        Self::new(theme, 0.5, Some("Slider"), None, |_: &mut Context, _: &Theme, p: f32| {
-            println!("Slider moved... {p:?}")
-        })
+        let colors = theme.colors();
+        let background = Rectangle::new(colors.get(ptsd::Outline::Primary), 3.0, None);
+        let foreground = Rectangle::new(colors.get(ptsd::Brand), 3.0, None);
+        let handle = Circle::new(18.0, colors.get(ptsd::Brand), false);
+        let label = Text::new(
+            theme, "Slider", TextSize::H5, TextStyle::Heading, Align::Left, None,
+        ).fit();
+        Slider(
+            Column::start(8.0), Some(label), None,
+            interactions::Slider::new(0.5, background, foreground, handle,
+                |_: &mut Context, p: f32| println!("Slider moved... {p:?}")),
+        )
     }
+
 }

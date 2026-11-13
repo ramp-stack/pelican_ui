@@ -16,25 +16,40 @@ impl Checkbox {
         on_check: Box<dyn Callback>, on_uncheck: Box<dyn Callback>,
     ) -> Self {
         let selected = ListItem::new(
-            theme, None, ListItemInfoLeft::new(title, subtitle.as_deref(), None, None),
-            None, Some(Icons::Check), None, on_uncheck,
+            theme, None, ListItemInfoLeft::new(title, subtitle.as_deref(), None, None), None,
+            Some(Icons::Check), None, on_uncheck,
         );
         let default = ListItem::new(
-            theme, None, ListItemInfoLeft::new(title, subtitle.as_deref(), None, None),
-            None, Some(Icons::Unchecked), None, on_check,
+            theme, None, ListItemInfoLeft::new(title, subtitle.as_deref(), None, None), None,
+            Some(Icons::Unchecked), None, on_check,
         );
         let selectable = interactions::Selectable::new(
-            default, selected, is_selected, true, Box::new(|_: &mut Context| {}), uuid::Uuid::new_v4(),
+            default, selected, is_selected, true, Box::new(|_: &mut Context| {}),
+            uuid::Uuid::new_v4(),
         );
 
         Checkbox(Stack::default(), selectable)
     }
 
     pub fn default(theme: &Theme) -> Self {
-        Self::new(
-            theme, "Checkbox", None, false,
-            Box::new(|_, _| println!("Checked")), Box::new(|_, _| println!("Un-checked")),
-        )
+        let title: &str = "Checkbox";
+
+        let on_check: Box<dyn Callback> = Box::new(|_, _| println!("Checked"));
+        let on_uncheck: Box<dyn Callback> = Box::new(|_, _| println!("Un-checked"));
+        let selected = ListItem::new(
+            theme, None, ListItemInfoLeft::new(title, None, None, None), None,
+            Some(Icons::Check), None, on_uncheck,
+        );
+        let default = ListItem::new(
+            theme, None, ListItemInfoLeft::new(title, None, None, None), None,
+            Some(Icons::Unchecked), None, on_check,
+        );
+        let selectable = interactions::Selectable::new(
+            default, selected, false, true, Box::new(|_: &mut Context| {}),
+            uuid::Uuid::new_v4(),
+        );
+
+        Checkbox(Stack::default(), selectable)
     }
 }
 

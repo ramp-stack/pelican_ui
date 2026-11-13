@@ -20,7 +20,6 @@ pub enum SearchbarEvent {
     Relist(ListItem, Name),
     Store(ListItem, Name),
 }
-
 impl Event for SearchbarEvent {
     fn pass(&self, _ctx: &mut Context, children: &mut [prism::events::ChildEvent<'_, Self>]) {
         for child in children {*child.event = Some(self.clone());}
@@ -32,29 +31,24 @@ pub struct SearchBar(Column, TextInput, Option<QuickActions>, SelectedItems, Sea
 #[on_event]
 impl OnEvent<TextInputEvent> for SearchBar {
     fn on(&mut self, _ctx: &mut Context, event: TextInputEvent) -> Vec<Box<dyn DynEvent>> {
-        if let TextInputEvent::Changed {id, value} = &event && *id == self.1.id() {
+        if let TextInputEvent::Changed {id, value} = &event && *id == self.1.id()
+        {
             self.4.sort(value);
         }
         prism::events![event]
     }
 }
-
 #[on_event]
 impl OnEvent<FormEvent> for SearchBar {
     fn on(&mut self, _ctx: &mut Context, event: FormEvent) -> Vec<Box<dyn DynEvent>> {
-        if let FormEvent::Bind(id) = event {
-            self.3.3 = Some(id);
-            return vec![];
-        }
+        if let FormEvent::Bind(id) = event {self.3.3 = Some(id); return vec![];}
         prism::events![event]
     }
 }
-
 impl SearchBar {
     pub fn new(theme: &Theme, id: Uuid, label: &str, items: Vec<(ListItem, Name)>, actions: Option<QuickActions>) -> Self {
         let input = TextInput::new(
-            theme, id, None, None, Some(&format!("Search {}...", label.to_lowercase())),
-            None, None,
+            theme, id, None, None, Some(&format!("Search {}...", label.to_lowercase())), None, None,
         );
         SearchBar(
             Column::start(12.0), input, actions, SelectedItems::new(theme, vec![]),
@@ -69,16 +63,26 @@ impl SearchBar {
 pub struct SelectedItems(Wrap, Vec<SearchPill>, #[skip] Theme, #[skip] Option<Uuid>);
 impl SelectedItems {
     pub fn new(theme: &Theme, items: Vec<SearchBarListItem>) -> Self {
-        SelectedItems(Wrap::start(8.0, 8.0), items.into_iter().map(|item| {
-            let id = item.id();
-            SearchPill::new(SecondaryButton::medium(
-                theme, Icons::Close, &item.3.0.clone(), None, Stack::default(),
-                move |ctx, _| ctx.emit(SearchbarEvent::Remove(id)),
-            ), item.4.clone(), item.id())
-        }).collect::<Vec<_>>(), theme.clone(), None)
+        SelectedItems(
+            Wrap::start(8.0, 8.0),
+            items.into_iter()
+                .map(|item| {
+                    let id = item.id();
+                    SearchPill::new(
+                        SecondaryButton::medium(
+                            theme, Icons::Close, &item.3.0.clone(), None, Stack::default(),
+                            move |ctx, _| ctx.emit(SearchbarEvent::Remove(id)),
+                        ),
+                        item.4.clone(),
+                        item.id(),
+                    )
+                })
+                .collect::<Vec<_>>(),
+            theme.clone(),
+            None,
+        )
     }
 }
-
 #[on_event]
 impl OnEvent<SearchbarEvent> for SelectedItems {
     fn on(&mut self, ctx: &mut Context, event: SearchbarEvent) -> Vec<Box<dyn DynEvent>> {
@@ -90,17 +94,19 @@ impl OnEvent<SearchbarEvent> for SelectedItems {
                     ctx.emit(SearchbarEvent::Store(removed.3, id));
                     if let Some(form) = self.3 {ctx.emit(FormEvent::Refresh(form));}
                 }
-            },
+            }
             SearchbarEvent::Relist(item, id) => {
                 let id = *id;
                 self.1.push(SearchPill::new(
                     SecondaryButton::medium(
                         &self.2, Icons::Close, &item.title().clone(), None, Stack::default(),
                         move |ctx, _| ctx.emit(SearchbarEvent::Remove(id)),
-                    ), item.clone(), id,
+                    ),
+                    item.clone(),
+                    id,
                 ));
                 if let Some(form) = self.3 {ctx.emit(FormEvent::Refresh(form));}
-            },
+            }
             _ => {}
         }
         prism::events![event]
@@ -111,11 +117,22 @@ impl OnEvent<SearchbarEvent> for SelectedItems {
 pub struct SearchableItems(Column, Vec<SearchBarListItem>, #[skip] Theme);
 impl SearchableItems {
     pub fn new(theme: &Theme, items: Vec<(ListItem, Name)>) -> Self {
-        SearchableItems(Column::default(), items.into_iter().map(|(item, id)| {
-            SearchBarListItem::new(theme, item, Box::new(move |ctx: &mut Context, _theme: &Theme| {
-                ctx.emit(SearchbarEvent::Select(id))
-            }), id)
-        }).collect::<Vec<_>>(), theme.clone())
+        SearchableItems(
+            Column::default(),
+            items.into_iter()
+                .map(|(item, id)| {
+                    SearchBarListItem::new(
+                        theme,
+                        item,
+                        Box::new(move |ctx: &mut Context, _theme: &Theme| {
+                            ctx.emit(SearchbarEvent::Select(id))
+                        }),
+                        id,
+                    )
+                })
+                .collect::<Vec<_>>(),
+            theme.clone(),
+        )
     }
 
     pub fn sort(&mut self, val: &str) {
@@ -132,13 +149,12 @@ impl SearchableItems {
                     true => 0,
                     false if subtitle.starts_with(val) => 1,
                     false if subtitle.contains(val) => 2,
-                    false => 3
-                }
+                    false => 3,
+                },
             }
         });
     }
 }
-
 #[on_event]
 impl OnEvent<SearchbarEvent> for SearchableItems {
     fn on(&mut self, ctx: &mut Context, event: SearchbarEvent) -> Vec<Box<dyn DynEvent>> {
@@ -156,8 +172,10 @@ impl OnEvent<SearchbarEvent> for SearchableItems {
                         let chars: Vec<char> = title.chars().collect();
 
                         let start: String = chars.iter().take(7).collect();
-                        let end: String = chars.iter().rev().take(3).collect::<Vec<_>>()
-                            .iter().rev().copied().collect();
+                        let end: String = chars.iter().rev().take(3).collect::<Vec<_>>().iter()
+                            .rev()
+                            .copied()
+                            .collect();
 
                         title = format!("{}...{}", start, end);
                     }
@@ -169,11 +187,14 @@ impl OnEvent<SearchbarEvent> for SearchableItems {
             SearchbarEvent::Store(item, id) => {
                 let id = *id;
                 self.1.push(SearchBarListItem::new(
-                    &self.2, item.clone(), Box::new(move |ctx: &mut Context, _theme: &Theme| {
+                    &self.2,
+                    item.clone(),
+                    Box::new(move |ctx: &mut Context, _theme: &Theme| {
                         ctx.emit(SearchbarEvent::Select(id))
-                    }), id,
+                    }),
+                    id,
                 ))
-            },
+            }
             _ => {}
         }
         prism::events![event]
@@ -190,7 +211,11 @@ impl SearchPill {
 
 #[derive(Component, Debug, Clone)]
 pub struct SearchBarListItem(
-    Stack, pub interactions::Button, #[skip] Name, #[skip] (String, String), #[skip] ListItem,
+    Stack,
+    pub interactions::Button,
+    #[skip] Name,
+    #[skip] (String, String),
+    #[skip] ListItem,
 );
 impl SearchBarListItem {
     pub fn new(theme: &Theme, item: ListItem, mut callback: Box<dyn Callback>, id: Name) -> Self {
@@ -201,7 +226,8 @@ impl SearchBarListItem {
             callback, false,
         );
         SearchBarListItem(
-            Stack::default(), button, id, (item.title().to_string(), item.subtitle().to_string()), item,
+            Stack::default(), button, id, (item.title().to_string(), item.subtitle().to_string()),
+            item,
         )
     }
 

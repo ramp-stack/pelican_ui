@@ -3,7 +3,7 @@ use prism::drawable::Svg;
 use media::Image;
 use ptsd::{ColorResources, IconResources, FontResources, utils::Assets};
 pub use ptsd::Color;
-use serde::{Serialize, Deserialize};
+pub use ptsd::icons::Icons;
 
 use std::collections::HashMap;
 use std::fmt::{self, Display};
@@ -20,9 +20,8 @@ pub struct BrandResources {
     pub images: HashMap<String, Image>,
     pub svgs: HashMap<String, Svg>,
 }
-
 impl BrandResources {
-    fn new(assets: &Assets) -> Self {
+    pub fn new(assets: &Assets) -> Self {
         let get = |name: &str| {
             assets.get_asset_svg(name).unwrap_or_else(|| panic!("Missing asset: {name}"))
         };
@@ -43,9 +42,13 @@ impl BrandResources {
             }
         }
         Self {
-            logo: get("logo"), wordmark: get("wordmark"), app_icon: get("app_icon"),
-            error: get("error"), qr_code: assets.get_asset_image("qr_code").unwrap(),
-            images, svgs,
+            logo: get("logo"),
+            wordmark: get("wordmark"),
+            app_icon: get("app_icon"),
+            error: get("error"),
+            qr_code: assets.get_asset_image("qr_code").unwrap(),
+            images,
+            svgs,
         }
     }
 }
@@ -64,6 +67,16 @@ pub struct ButtonColorSet {
     pub hover: ButtonColorScheme,
     pub pressed: ButtonColorScheme,
 }
+impl ButtonColorSet {
+    pub fn new(resources: &ColorResources, variant: Variant) -> Self {
+        ButtonColorSet {
+            default: ButtonColorScheme::new(resources, variant, State::Default),
+            disabled: ButtonColorScheme::new(resources, variant, State::Disabled),
+            hover: ButtonColorScheme::new(resources, variant, State::Hover),
+            pressed: ButtonColorScheme::new(resources, variant, State::Pressed),
+        }
+    }
+}
 
 #[derive(Copy, Clone, Debug)]
 pub struct ButtonColorScheme {
@@ -71,9 +84,8 @@ pub struct ButtonColorScheme {
     pub label: Color,
     pub outline: Color,
 }
-
 impl ButtonColorScheme {
-    fn from(resources: &ColorResources, variant: Variant, state: State) -> Self {
+    pub fn new(resources: &ColorResources, variant: Variant, state: State) -> Self {
         ButtonColorScheme {
             background: resources.get(Button(variant, state, Slot::Background)),
             label: resources.get(Button(variant, state, Slot::Label)),
@@ -83,34 +95,56 @@ impl ButtonColorScheme {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Variant { Primary, Secondary, Ghost }
+pub enum Variant {Primary, Secondary, Ghost,}
 impl Display for Variant {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Variant::{}", match self {
-            Variant::Primary => "Primary", Variant::Secondary => "Secondary",
-            Variant::Ghost => "Ghost",
-        })
+        write!(
+            f,
+            "Variant::{}",
+            match self {
+                Variant::Primary => "Primary",
+                Variant::Secondary => "Secondary",
+                Variant::Ghost => "Ghost",
+            }
+        )
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum State { Default, Hover, Pressed, Disabled }
+pub enum State {
+    Default,
+    Hover,
+    Pressed,
+    Disabled,
+}
 impl Display for State {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "State::{}", match self {
-            State::Default => "Default", State::Hover => "Hover", State::Pressed => "Pressed",
-            State::Disabled => "Disabled",
-        })
+        write!(
+            f,
+            "State::{}",
+            match self {
+                State::Default => "Default",
+                State::Hover => "Hover",
+                State::Pressed => "Pressed",
+                State::Disabled => "Disabled",
+            }
+        )
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Slot { Background, Label, Outline }
+pub enum Slot {Background, Label, Outline,}
 impl Display for Slot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Slot::{}", match self {
-            Slot::Background => "Background", Slot::Label => "Label", Slot::Outline => "Outline",
-        })
+        write!(
+            f,
+            "Slot::{}",
+            match self {
+                Slot::Background => "Background",
+                Slot::Label => "Label",
+                Slot::Outline => "Outline",
+            }
+        )
     }
 }
 
@@ -121,18 +155,8 @@ impl Display for Button {
         write!(f, "Button({}, {}, {})", self.0, self.1, self.2)
     }
 }
-
 impl Button {
-    pub fn get(resources: &ColorResources, variant: Variant) -> ButtonColorSet {
-        ButtonColorSet {
-            default: ButtonColorScheme::from(resources, variant, State::Default),
-            disabled: ButtonColorScheme::from(resources, variant, State::Disabled),
-            hover: ButtonColorScheme::from(resources, variant, State::Hover),
-            pressed: ButtonColorScheme::from(resources, variant, State::Pressed),
-        }
-    }
-
-    fn map(resources: &mut ColorResources, is_dark: bool, brand: Color) {
+    pub fn map(resources: &mut ColorResources, is_dark: bool, brand: Color) {
         use Slot::*;
         use State::*;
         use Variant::*;
@@ -149,40 +173,39 @@ impl Button {
 
         match is_dark {
             false => {
-                resources.insert(
-                    Button(Primary, Disabled, Background), Color::from_hex("#9e9e9e", 255),
-                );
+                resources
+                    .insert(Button(Primary, Disabled, Background), Color::from_hex("#9e9e9e", 255));
                 resources.insert(Button(Primary, Disabled, Label), Color::from_hex("#585250", 255));
                 resources.insert(Button(Primary, Disabled, Outline), Color::transparent());
                 resources.insert(Button(Secondary, Default, Background), Color::transparent());
                 resources.insert(Button(Secondary, Default, Label), Color::black());
-                resources.insert(
-                    Button(Secondary, Default, Outline), Color::from_hex("#585250", 255),
-                );
-                resources.insert(
-                    Button(Secondary, Hover, Background), Color::from_hex("#DDDDDD", 255),
-                );
+                resources
+                    .insert(Button(Secondary, Default, Outline), Color::from_hex("#585250", 255));
+                resources
+                    .insert(Button(Secondary, Hover, Background), Color::from_hex("#DDDDDD", 255));
                 resources.insert(Button(Secondary, Hover, Label), Color::black());
                 resources.insert(Button(Secondary, Hover, Outline), Color::from_hex("#585250", 255));
                 resources.insert(
-                    Button(Secondary, Pressed, Background), Color::from_hex("#DDDDDD", 255),
+                    Button(Secondary, Pressed, Background),
+                    Color::from_hex("#DDDDDD", 255),
                 );
                 resources.insert(Button(Secondary, Pressed, Label), Color::black());
                 resources.insert(Button(Secondary, Pressed, Outline), Color::black());
                 resources.insert(
-                    Button(Secondary, Disabled, Background), Color::from_hex("#443f3f", 255),
+                    Button(Secondary, Disabled, Background),
+                    Color::from_hex("#443f3f", 255),
                 );
                 resources.insert(Button(Secondary, Disabled, Label), Color::black());
-                resources.insert(
-                    Button(Secondary, Disabled, Outline), Color::from_hex("#585250", 255),
-                );
+                resources
+                    .insert(Button(Secondary, Disabled, Outline), Color::from_hex("#585250", 255));
                 resources.insert(Button(Ghost, Default, Background), Color::transparent());
                 resources.insert(Button(Ghost, Default, Label), Color::black());
                 resources.insert(Button(Ghost, Default, Outline), Color::transparent());
                 resources.insert(Button(Ghost, Hover, Background), Color::from_hex("#DDDDDD", 255));
                 resources.insert(Button(Ghost, Hover, Label), Color::black());
                 resources.insert(Button(Ghost, Hover, Outline), Color::transparent());
-                resources.insert(Button(Ghost, Pressed, Background), Color::from_hex("#DDDDDD", 255));
+                resources
+                    .insert(Button(Ghost, Pressed, Background), Color::from_hex("#DDDDDD", 255));
                 resources.insert(Button(Ghost, Pressed, Label), Color::from_hex("#585250", 255));
                 resources.insert(Button(Ghost, Pressed, Outline), Color::transparent());
                 resources.insert(Button(Ghost, Disabled, Background), Color::transparent());
@@ -190,38 +213,37 @@ impl Button {
                 resources.insert(Button(Ghost, Disabled, Outline), Color::transparent());
             }
             true => {
-                resources.insert(
-                    Button(Primary, Disabled, Background), Color::from_hex("#443f3f", 255),
-                );
+                resources
+                    .insert(Button(Primary, Disabled, Background), Color::from_hex("#443f3f", 255));
                 resources.insert(Button(Primary, Disabled, Label), Color::black());
                 resources.insert(Button(Primary, Disabled, Outline), Color::transparent());
                 resources.insert(Button(Secondary, Default, Background), Color::transparent());
                 resources.insert(Button(Secondary, Default, Label), Color::white());
-                resources.insert(
-                    Button(Secondary, Default, Outline), Color::from_hex("#585250", 255),
-                );
-                resources.insert(
-                    Button(Secondary, Hover, Background), Color::from_hex("#262322", 255),
-                );
+                resources
+                    .insert(Button(Secondary, Default, Outline), Color::from_hex("#585250", 255));
+                resources
+                    .insert(Button(Secondary, Hover, Background), Color::from_hex("#262322", 255));
                 resources.insert(Button(Secondary, Hover, Label), Color::white());
                 resources.insert(Button(Secondary, Hover, Outline), Color::from_hex("#585250", 255));
                 resources.insert(
-                    Button(Secondary, Pressed, Background), Color::from_hex("#262322", 255),
+                    Button(Secondary, Pressed, Background),
+                    Color::from_hex("#262322", 255),
                 );
                 resources.insert(Button(Secondary, Pressed, Label), Color::white());
                 resources.insert(Button(Secondary, Pressed, Outline), Color::white());
                 resources.insert(Button(Secondary, Disabled, Background), Color::transparent());
-                resources.insert(Button(Secondary, Disabled, Label), Color::from_hex("#443f3f", 255));
-                resources.insert(
-                    Button(Secondary, Disabled, Outline), Color::from_hex("#443f3f", 255),
-                );
+                resources
+                    .insert(Button(Secondary, Disabled, Label), Color::from_hex("#443f3f", 255));
+                resources
+                    .insert(Button(Secondary, Disabled, Outline), Color::from_hex("#443f3f", 255));
                 resources.insert(Button(Ghost, Default, Background), Color::transparent());
                 resources.insert(Button(Ghost, Default, Label), Color::white());
                 resources.insert(Button(Ghost, Default, Outline), Color::transparent());
                 resources.insert(Button(Ghost, Hover, Background), Color::from_hex("#262322", 255));
                 resources.insert(Button(Ghost, Hover, Label), Color::white());
                 resources.insert(Button(Ghost, Hover, Outline), Color::transparent());
-                resources.insert(Button(Ghost, Pressed, Background), Color::from_hex("#262322", 255));
+                resources
+                    .insert(Button(Ghost, Pressed, Background), Color::from_hex("#262322", 255));
                 resources.insert(Button(Ghost, Pressed, Label), Color::white());
                 resources.insert(Button(Ghost, Pressed, Outline), Color::transparent());
                 resources.insert(Button(Ghost, Disabled, Background), Color::transparent());
@@ -232,89 +254,79 @@ impl Button {
     }
 }
 
-macro_rules! icons {
-    ($($variant:ident => $name:expr),* $(,)?) => {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-        pub enum Icons {
-            $($variant),*
-        }
-
-        impl Icons {
-            pub fn map(icons: &mut IconResources) { $(icons.insert(Icons::$variant, $name);)* }
-        }
-
-        impl std::fmt::Display for Icons {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                match self { $(Icons::$variant => write!(f, $name),)* }
-            }
-        }
-    };
-}
-
-icons! {
-    Accounts => "accounts", Add => "add", AddUser => "add_user", AppStore => "app_store",
-    Baby => "baby", Back => "back", Backspace => "backspace", Bitcoin => "bitcoin",
-    Block => "block", Boot => "boot", Camera => "camera", Cancel => "cancel",
-    CapslockOn => "capslock_on", Capslock => "capslock", Check => "check", Checkmark => "checkmark",
-    Close => "close", Copy => "copy", Credential => "credential", Delete => "delete",
-    Discord => "discord", Door => "door", DownArrow => "down_arrow", Down => "down", Edit => "edit",
-    Emoji => "emoji", Error => "error", Explore => "explore", Facebook => "facebook",
-    Forward => "forward", Gif => "gif", Group => "group", Heart => "heart", Home => "home",
-    Infinite => "infinite", Info => "info", Instagram => "instagram", Keyboard => "keyboard",
-    Left => "left", Link => "link", Megaphone => "megaphone", Messages => "messages",
-    Microphone => "microphone", Monitor => "monitor", Notification => "notification",
-    Paste => "paste", PelicanUI => "pelican_ui", Photos => "photos", Play => "play",
-    PlayStore => "play_store", Profile => "profile", QrCode => "qr_code",
-    RadioFilled => "radio_filled", Radio => "radio", Right => "right", Scan => "scan",
-    Search => "search", Send => "send", Senior => "senior", Settings => "settings",
-    Sticker => "sticker", Unblock => "unblock", Unboot => "unboot", Unchecked => "unchecked",
-    Up => "up", Wallet => "wallet", Warning => "warning", X => "x",
-}
-
 #[derive(Debug, Clone)]
 pub struct Theme(ptsd::Theme, BrandResources, Gifs);
 impl Theme {
     pub fn from(assets: &Vec<Dir<'static>>, color: Color) -> Self {
         let assets = Assets::new(
             assets.iter().cloned()
-                .chain([include_dir!("resources/icons"), include_dir!("resources")]).collect(),
+                .chain([include_dir!("resources/icons"), include_dir!("resources")])
+                .collect(),
         );
         let (theme, is_dark) = ptsd::Theme::from(&assets, color);
-        Theme::new(&assets, theme, is_dark, color)
+
+        let assets: &Assets = &assets;
+        let mut inner: ptsd::Theme = theme;
+        Icons::map(&mut inner.icons);
+        Button::map(&mut inner.colors, is_dark, color);
+        Theme(inner, BrandResources::new(assets), Gifs::default())
     }
 
     pub fn dark(assets: &Vec<Dir<'static>>, color: Color) -> Self {
         let assets = Assets::new(
             assets.iter().cloned()
-                .chain([include_dir!("resources/icons"), include_dir!("resources")]).collect(),
+                .chain([include_dir!("resources/icons"), include_dir!("resources")])
+                .collect(),
         );
-        Theme::new(&assets, ptsd::Theme::dark(&assets, color), true, color)
+
+        let assets: &Assets = &assets;
+        let mut inner: ptsd::Theme = ptsd::Theme::dark(assets, color);
+
+        Icons::map(&mut inner.icons);
+        Button::map(&mut inner.colors, true, color);
+        Theme(inner, BrandResources::new(assets), Gifs::default())
     }
     pub fn light(assets: &Vec<Dir<'static>>, color: Color) -> Self {
         let assets = Assets::new(
             assets.iter().cloned()
-                .chain([include_dir!("resources/icons"), include_dir!("resources")]).collect(),
+                .chain([include_dir!("resources/icons"), include_dir!("resources")])
+                .collect(),
         );
-        Theme::new(&assets, ptsd::Theme::light(&assets, color), false, color)
-    }
 
-    pub fn gifs(&self) -> &Gifs { &self.2 }
-    pub fn colors(&self) -> &ColorResources { &self.0.colors }
-    pub fn icons(&self) -> &IconResources { &self.0.icons }
-    pub fn fonts(&self) -> &FontResources { &self.0.fonts }
-    pub fn brand(&self) -> &BrandResources { &self.1 }
+        let assets: &Assets = &assets;
+        let mut inner: ptsd::Theme = ptsd::Theme::light(assets, color);
 
-    pub fn colors_mut(&mut self) -> &mut ColorResources { &mut self.0.colors }
-    pub fn icons_mut(&mut self) -> &mut IconResources { &mut self.0.icons }
-    pub fn fonts_mut(&mut self) -> &mut FontResources { &mut self.0.fonts }
-    pub fn brand_mut(&mut self) -> &mut BrandResources { &mut self.1 }
-
-    fn new(assets: &Assets, mut inner: ptsd::Theme, is_dark: bool, color: Color) -> Self {
         Icons::map(&mut inner.icons);
-        Button::map(&mut inner.colors, is_dark, color);
+        Button::map(&mut inner.colors, false, color);
         Theme(inner, BrandResources::new(assets), Gifs::default())
     }
+
+    pub fn gifs(&self) -> &Gifs {&self.2}
+    pub fn colors(&self) -> &ColorResources {&self.0.colors}
+    pub fn icons(&self) -> &IconResources {&self.0.icons}
+    pub fn fonts(&self) -> &FontResources {&self.0.fonts}
+    pub fn brand(&self) -> &BrandResources {&self.1}
+
+    pub fn colors_mut(&mut self) -> &mut ColorResources {&mut self.0.colors}
+    pub fn icons_mut(&mut self) -> &mut IconResources {&mut self.0.icons}
+    pub fn fonts_mut(&mut self) -> &mut FontResources {&mut self.0.fonts}
+    pub fn brand_mut(&mut self) -> &mut BrandResources {&mut self.1}
 }
 impl Default for Theme {
-    fn default() -> Self {Self::dark(&vec![], Color::from_hex("#00a2ff", 255))}
+    fn default() -> Self {
+        let assets: &Vec<Dir<'static>> = &vec![];
+        let color: Color = Color::from_hex("#00a2ff", 255);
+        let assets = Assets::new(
+            assets.iter().cloned()
+                .chain([include_dir!("resources/icons"), include_dir!("resources")])
+                .collect(),
+        );
+
+        let assets: &Assets = &assets;
+        let mut inner: ptsd::Theme = ptsd::Theme::dark(assets, color);
+
+        Icons::map(&mut inner.icons);
+        Button::map(&mut inner.colors, true, color);
+        Theme(inner, BrandResources::new(assets), Gifs::default())
+    }
 }

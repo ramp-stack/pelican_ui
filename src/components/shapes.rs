@@ -1,19 +1,18 @@
 use prism::drawable::{Component, Shape, shape::Variant};
-use ptsd::display::Bin;
 use ptsd::layout::{Stack, Size, Offset, Padding};
 
 use crate::theme::Color;
 
 #[derive(Debug, Component, Clone)]
 pub struct Rectangle(Stack, Shape, Option<Shape>);
-
 impl Rectangle {
     pub fn new(background: Color, radius: f32, outline: Option<(f32, Color)>) -> Self {
         Rectangle(
             Stack::default(),
             Shape::new(background.into(), Variant::RoundedRectangle(radius)),
             outline.map(|(stroke, color)| Shape {
-                stroke, ..Shape::new(color.into(), Variant::RoundedRectangle(radius))
+                stroke,
+                ..Shape::new(color.into(), Variant::RoundedRectangle(radius))
             }),
         )
     }
@@ -24,17 +23,24 @@ impl Rectangle {
     }
 }
 
-pub struct Circle;
-
+#[derive(Debug, Component, Clone)]
+pub struct Circle(Stack, Shape);
 impl Circle {
-    #[allow(clippy::new_ret_no_self)]
-    pub fn new(size: f32, color: Color, outlined: bool) -> Bin<Stack, Shape> {
-        let stroke = if outlined {size * 0.06} else {0.0};
+    pub fn new(size: f32, color: Color, outlined: bool) -> Self {
+        let stroke = if outlined { size * 0.06 } else { 0.0 };
         let layout = Stack::new(
-            Offset::Center, Offset::Center, Size::Static(size), Size::Static(size), Padding::default(),
+            Offset::Center, Offset::Center, Size::Static(size), Size::Static(size),
+            Padding::default(),
         );
-        Bin(layout, Shape {stroke, ..Shape::new(color.into(), Variant::Ellipse)})
+        Circle(layout, Shape {stroke,..Shape::new(color.into(), Variant::Ellipse)})
     }
-    #[allow(clippy::should_implement_trait)]
-    pub fn default() -> Bin<Stack, Shape> {Self::new(48.0, Color::white(), false)}
+}
+impl Default for Circle {
+    fn default() -> Self {
+        Circle(
+            Stack::new(Offset::Center, Offset::Center, Size::Static(48.0), Size::Static(48.0),
+                Padding::default()),
+            Shape {stroke: 0.0, ..Shape::new(Color::white().into(), Variant::Ellipse)},
+        )
+    }
 }

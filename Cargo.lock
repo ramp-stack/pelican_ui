@@ -2816,8 +2816,6 @@ dependencies = [
 [[package]]
 name = "maverick_os"
 version = "5.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb8c5ee6c1a59392ec3e0e20bfd2667562610c3566d50eb7ee62c4d8de924598"
 dependencies = [
  "android_logger",
  "arboard",
@@ -3868,9 +3866,7 @@ name = "pelican_ui"
 version = "3.0.0"
 dependencies = [
  "bardecoder",
- "base64",
  "futures",
- "hex",
  "image 0.24.9",
  "include_dir",
  "media2",
@@ -3878,7 +3874,6 @@ dependencies = [
  "ptsd2",
  "qrcode",
  "ramp2",
- "serde",
  "serde_json",
  "unicode-segmentation",
  "ureq",
@@ -4089,8 +4084,6 @@ checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
 [[package]]
 name = "prism2"
 version = "3.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b4de1c17b00613fc65d31ba782ba53179293dbe96ec0f8d862a8370fa034073"
 dependencies = [
  "air",
  "downcast-rs 2.0.2",
@@ -4155,12 +4148,16 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 name = "ptsd2"
 version = "0.2.0"
 dependencies = [
+ "base64",
  "chrono",
  "downcast-rs 2.0.2",
  "dyn-clone",
  "hex",
+ "image 0.24.9",
  "include_dir",
+ "media2",
  "prism2",
+ "serde",
  "uuid",
 ]
 
@@ -4334,8 +4331,6 @@ dependencies = [
 [[package]]
 name = "ramp2"
 version = "3.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1713cfc6916e1ecc65ae0f1db6c82463b3205f4da64fa5d0e25b382734e9c8d"
 dependencies = [
  "air",
  "air_notifications",

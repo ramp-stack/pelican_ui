@@ -1,17 +1,14 @@
-use futures::{channel::mpsc, lock::Mutex, StreamExt};
 pub use prism::*;
 pub use ptsd::{colors, utils, navigation};
 pub use ptsd::{Validate, Validator, Watched};
 pub use image;
-
-use std::sync::Arc;
-
-extern crate self as pelican_ui;
-
+pub use ptsd::task::Task;
 pub mod components;
 pub mod interface;
 pub mod theme;
 use theme::Theme;
+
+extern crate self as pelican_ui;
 
 macro_rules! closure_trait {
     ($name:ident, $($signature:tt)+) => {
@@ -40,23 +37,3 @@ macro_rules! closure_trait {
 use closure_trait;
 
 closure_trait!(Callback, FnMut(&mut Context, &Theme));
-
-pub struct Task<T>(Arc<Mutex<mpsc::Receiver<T>>>);
-impl<T: Send + 'static> Task<T> {
-    pub fn spawn(work: impl FnOnce() -> T + Send + 'static) -> Self {
-        let (mut sender, receiver) = mpsc::channel(1);
-        std::thread::spawn(move || {
-            let _ = sender.try_send(work());
-        });
-        Self(Arc::new(Mutex::new(receiver)))
-    }
-}
-impl<T> Task<T> {
-    pub async fn next(&mut self) -> Option<T> {self.0.lock().await.next().await}
-}
-impl<T> Clone for Task<T> {
-    fn clone(&self) -> Self { Self(self.0.clone()) }
-}
-impl<T> std::fmt::Debug for Task<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("Task") }
-}
