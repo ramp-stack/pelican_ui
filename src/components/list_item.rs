@@ -106,7 +106,7 @@ impl ListItemGroup {
                 Offset::Center, Offset::Center, Size::Fill, Size::Fill, Padding::default(),
             ),
             false => {
-                Stack::new(Offset::Start, Offset::Start, Size::Fill, Size::Fill, Padding::default())
+                Stack::new(Offset::Start, Offset::Start, Size::Fill, Size::Fit, Padding::default())
             }
         };
 
