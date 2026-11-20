@@ -8,7 +8,6 @@ use prism::hardware::{Image, Player};
 use ptsd::{emitters, events};
 use ptsd::display::Bin;
 use ptsd::layout::{Stack, Offset, Padding, Row, Column, Size, Slider as SliderLayout};
-use ptsd::navigation::AppPage;
 
 use std::{
     ops::{Deref, DerefMut},
@@ -20,7 +19,7 @@ use crate::theme::{Theme, Icons, Color};
 use crate::components::{Photo, Icon, Rectangle, Circle};
 use crate::components::text::{Text, TextSize, TextStyle};
 use crate::components::button::GhostIconButton;
-use crate::interface::general::{Header, FullScreen};
+use crate::interface::general::FullScreenOverlay;
 use crate::components::AspectFit as Fit;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -33,17 +32,6 @@ pub enum PlaybackAction {Toggle, Scrub(f32, ScrubPhase),}
 pub enum PlaybackBadge {Loading, Unplayable, Play, None,}
 
 crate::closure_trait!(PlaybackCallback, FnMut(&mut Context, PlaybackAction));
-
-#[derive(Debug, Component, Clone)]
-pub struct PhotoPageView(Stack, FullScreen<FittedPhoto>);
-impl AppPage for PhotoPageView {}
-
-impl PhotoPageView {
-    pub fn new(theme: &Theme, photo: Photo, header: Option<(Icons, Box<dyn Callback>)>) -> Self {
-        let header = Header::stack(theme, "Photo", header);
-        Self(Stack::fill(), FullScreen::without_footer(theme, header, FittedPhoto::new(&photo)))
-    }
-}
 
 #[derive(Debug, Component, Clone)]
 pub struct FittedPhoto(Fit, Image);
@@ -92,39 +80,35 @@ impl MediaBadge {
 }
 
 #[derive(Debug, Clone, Component)]
-pub struct PlaybackView(Stack, FullScreen<VideoScreen, Controls>);
+pub struct PlaybackView(Stack, VideoScreen, FullScreenOverlay<Controls>);
 impl PlaybackView {
-    pub fn poster(theme: &Theme, poster: &Photo, header: Option<(Icons, Box<dyn Callback>)>, on_action: Box<dyn PlaybackCallback>) -> Self {
-        let header = Header::stack(theme, "Video", header);
+    pub fn poster(theme: &Theme, poster: &Photo, on_action: Box<dyn PlaybackCallback>) -> Self {
         Self(
-            Stack::fill(),
-            FullScreen::new(
-                theme,
-                header,
-                VideoScreen(ScreenBody(
-                    Stack::fill(), Box::new(FittedPhoto::new(poster)),
-                    Some(MediaBadge::label(theme, "Loading\u{2026}")),
-                )),
-                Controls::new(theme, on_action),
+            Stack::new(
+                Offset::Center, Offset::End, Size::Fill, Size::Fill, Padding::default(),
             ),
+            VideoScreen(ScreenBody(
+                Stack::fill(), Box::new(FittedPhoto::new(poster)),
+                Some(MediaBadge::label(theme, "Loading\u{2026}")),
+            )),
+            FullScreenOverlay::new(theme, Controls::new(theme, on_action)),
         )
     }
-    pub fn player(theme: &Theme, title: &str, player: Player, size: (u32, u32), on_action: Box<dyn PlaybackCallback>) -> Self {
+    pub fn player(theme: &Theme, player: Player, size: (u32, u32), on_action: Box<dyn PlaybackCallback>) -> Self {
         Self(
-            Stack::fill(),
-            FullScreen::new(
-                theme, Header::stack(theme, title, None),
-                VideoScreen(ScreenBody(Stack::fill(), Box::new(Bin(Fit::new(size), player)), None)),
-                Controls::new(theme, on_action),
+            Stack::new(
+                Offset::Center, Offset::End, Size::Fill, Size::Fill, Padding::default(),
             ),
+            VideoScreen(ScreenBody(Stack::fill(), Box::new(Bin(Fit::new(size), player)), None)),
+            FullScreenOverlay::new(theme, Controls::new(theme, on_action)),
         )
     }
     pub fn set_player(&mut self, player: Player, size: (u32, u32)) {
-        self.1.content.0.1 = Box::new(Bin(Fit::new(size), player));
+        self.1.0.1 = Box::new(Bin(Fit::new(size), player));
     }
-    pub fn progress(&mut self, value: f32) {self.1.footer.content.scrubber.value = value;}
+    pub fn progress(&mut self, value: f32) {self.2.content.scrubber.value = value;}
     pub fn badge(&mut self, theme: &Theme, badge: PlaybackBadge) {
-        self.1.content.0.2 = match badge {
+        self.1.0.2 = match badge {
             PlaybackBadge::Loading => Some(MediaBadge::label(theme, "Loading\u{2026}")),
             PlaybackBadge::Unplayable => {
                 Some(MediaBadge::label(theme, "This video can't be played here"))
@@ -134,13 +118,13 @@ impl PlaybackView {
         };
     }
     pub fn playing(&mut self, theme: &Theme, playing: bool) {
-        self.1.footer.content.toggle.1.show(theme, playing);
+        self.2.content.toggle.1.show(theme, playing);
     }
     pub fn position(&mut self, theme: &Theme, seconds: u64) {
-        self.1.footer.content.position.1 = Text::playback_time(theme, seconds);
+        self.2.content.position.1 = Text::playback_time(theme, seconds);
     }
     pub fn duration(&mut self, theme: &Theme, seconds: u64) {
-        self.1.footer.content.duration.1 = Text::playback_time(theme, seconds);
+        self.2.content.duration.1 = Text::playback_time(theme, seconds);
     }
 }
 
@@ -148,17 +132,19 @@ impl PlaybackView {
 #[derive(Debug, Clone, Component)]
 pub struct CameraView {
     layout: Stack,
-    page: FullScreen<Bin<Fit, Option<Image>>, CaptureControls>,
+    preview: Bin<Fit, Option<Image>>,
+    controls: FullScreenOverlay<CaptureControls>,
     #[skip] on_capture: Box<dyn Callback>,
 }
 impl CameraView {
     pub fn new(theme: &Theme, on_capture: Box<dyn Callback>) -> Self {
         Self {
-            layout: Stack::fill(),
-            page: FullScreen::new(
+            layout: Stack::new(
+                Offset::Center, Offset::End, Size::Fill, Size::Fill, Padding::default(),
+            ),
+            preview: Bin(Fit::new((1, 1)), None),
+            controls: FullScreenOverlay::new(
                 theme,
-                Header::stack(theme, "Camera", None),
-                Bin(Fit::new((1, 1)), None),
                 CaptureControls {
                     layout: Column::new(12.0, Offset::Center, Size::Fill, Padding::new(16.0), None),
                     notice: None,
@@ -169,23 +155,23 @@ impl CameraView {
         }
     }
     pub fn disable(&mut self, disabled: bool) {
-        self.page.footer.content.capture.1.disable(disabled);
+        self.controls.content.capture.1.disable(disabled);
     }
     pub fn reset(&mut self, theme: &Theme) {
-        self.page.content.1 = None;
-        self.page.footer.content.notice = None;
-        self.page.footer.content.capture = GhostIconButton::capture(theme, self.on_capture.clone());
+        self.preview.1 = None;
+        self.controls.content.notice = None;
+        self.controls.content.capture = GhostIconButton::capture(theme, self.on_capture.clone());
         self.disable(true);
     }
     pub fn preview(&mut self, image: Image) {
-        self.page.content.0 = Fit::new(image.dimensions);
-        self.page.content.1 = Some(image);
+        self.preview.0 = Fit::new(image.dimensions);
+        self.preview.1 = Some(image);
     }
     pub fn error(&mut self, theme: &Theme, message: &str, disabled: bool) {
-        self.page.footer.content.notice = Some(Text::new(
+        self.controls.content.notice = Some(Text::new(
             theme, message, TextSize::Sm, TextStyle::Secondary, Align::Center, None,
         ));
-        self.page.footer.content.capture = GhostIconButton::capture(theme, self.on_capture.clone());
+        self.controls.content.capture = GhostIconButton::capture(theme, self.on_capture.clone());
         self.disable(disabled);
     }
 }

@@ -157,7 +157,8 @@ impl<D: Drawable + Clone> FullScreenOverlay<D> {
         color.3 = 200;
         Self {
             layout: Stack::new(
-                Offset::Center, Offset::Center, Size::Fill, Size::custom(|children| children[1]),
+                Offset::Center, Offset::Center, Size::custom(|_| (0.0, f32::MAX)),
+                Size::custom(|children| (children[1].0, children[1].0)),
                 Padding::default(),
             ),
             background: Rectangle::new(crate::theme::Color::from_canvas(color), 0.0, None),

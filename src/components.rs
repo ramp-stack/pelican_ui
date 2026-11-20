@@ -44,6 +44,6 @@ mod gif;
 pub use gif::{Gifs, Gif, GifPlayer, GifBatch, GifError};
 mod media_pages;
 pub use media_pages::{
-    PhotoPageView, FittedPhoto, MediaBadge, PlaybackView, PlaybackAction, ScrubPhase,
+    FittedPhoto, MediaBadge, PlaybackView, PlaybackAction, ScrubPhase,
     PlaybackBadge, PlaybackCallback, CameraView,
 };

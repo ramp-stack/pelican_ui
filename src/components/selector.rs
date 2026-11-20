@@ -1,6 +1,5 @@
 //! One searchable list selector for contacts and application-owned item keys.
 use prism::drawable::text::Align;
-use prism::air::Name;
 use prism::drawable::Component;
 use prism::events::{DynEvent, OnEvent, on_event};
 use ptsd::layout::{Column, Offset, Stack, Wrap};
@@ -11,7 +10,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::{Context, Callback};
-use crate::components::{TextInput, TextInputEvent, SearchbarEvent};
+use crate::components::{TextInput, TextInputEvent};
 use crate::components::button::{ActionData, QuickActions, SecondaryButton};
 use crate::components::list_item::ListItem as Row;
 use crate::components::text::{Text, TextSize, TextStyle};
@@ -84,7 +83,6 @@ pub struct SelectionInput {
     #[skip] selection: Selection,
     #[skip] theme: Theme,
     #[skip] form: Option<Uuid>,
-    #[skip] legacy_names: bool,
 }
 impl SelectionInput {
     pub fn new(theme: &Theme, selector: Selector) -> Self {
@@ -111,20 +109,12 @@ impl SelectionInput {
             selector,
             theme: theme.clone(),
             form: None,
-            legacy_names: false,
         };
         result.refresh(None);
         result
     }
 
-    pub fn legacy<I: Into<SelectorItem>>(theme: &Theme, id: Uuid, label: &str, items: Vec<(I, Name)>, actions: Vec<ActionData>) -> Self {
-        let mut selector = Selector::new(
-            label, items.into_iter().map(|(item, name)| (item, name.to_string())).collect(),
-        );
-        selector.id = id;
-
-        let mut selector: Selector = selector;
-
+    pub fn with_actions(theme: &Theme, mut selector: Selector, actions: Vec<ActionData>) -> Self {
         let mut seen = std::collections::HashSet::new();
         selector.items.retain(|(_, key)| !key.is_empty() && seen.insert(key.clone()));
         let actions =
@@ -143,40 +133,12 @@ impl SelectionInput {
             selector,
             theme: theme.clone(),
             form: None,
-            legacy_names: true,
-        };
-        result.refresh(None);
-        result
-    }
-
-    pub fn with_actions(theme: &Theme, mut selector: Selector, actions: Vec<ActionData>, legacy_names: bool) -> Self {
-        let mut seen = std::collections::HashSet::new();
-        selector.items.retain(|(_, key)| !key.is_empty() && seen.insert(key.clone()));
-        let actions =
-            (!actions.is_empty()).then(|| QuickActions::new(theme, Offset::Start, actions));
-        let mut result = Self {
-            layout: Column::start(12.0),
-            input: TextInput::new(
-                theme, selector.id, None, None,
-                Some(&format!("Search {}...", selector.label.to_lowercase())), None, None,
-            ),
-            actions,
-            pills: Pills(Wrap::start(8.0, 8.0), vec![], vec![]),
-            rows: Rows(Column::default(), vec![], vec![]),
-            status: None,
-            selection: Selection { selected: vec![], limit: selector.limit },
-            selector,
-            theme: theme.clone(),
-            form: None,
-            legacy_names,
         };
         result.refresh(None);
         result
     }
 
     pub fn results(&self) -> Vec<String> {self.selection.selected.clone()}
-
-    pub fn uses_names(&self) -> bool {self.legacy_names}
 
     pub fn refresh(&mut self, changed: Option<&str>) {
         let mut pills = self.pills.take_unchanged(changed);
@@ -291,27 +253,6 @@ impl OnEvent<SelectionEvent> for SelectionInput {
         if event.0 != self.selector.id {return prism::events![event];}
         if let Some(changed) = self.change(event.1) {self.refresh_form(ctx, &changed);}
         vec![]
-    }
-}
-#[on_event]
-impl OnEvent<SearchbarEvent> for SelectionInput {
-    fn on(&mut self, ctx: &mut Context, event: SearchbarEvent) -> Vec<Box<dyn DynEvent>> {
-        // Compatibility for Action::choose_search; generic selectors never consume contact events.
-        if !self.legacy_names {return prism::events![event];}
-        if let SearchbarEvent::Select(name) = &event {
-            let key = name.to_string();
-            let item = self.selector.items.iter().find(|(_, id)| id == &key)
-                .map(|(item, _)| item.clone())
-                .unwrap_or_else(|| {
-                    let title = format!("{}...{}", &key[..7], &key[key.len() - 3..]);
-                    SelectorItem::plain(&title, "")
-                });
-            if let Some(changed) = self.change(SelectionChange::Select(item, key)) {
-                self.refresh_form(ctx, &changed);
-            }
-            return vec![];
-        }
-        prism::events![event]
     }
 }
 #[on_event]
