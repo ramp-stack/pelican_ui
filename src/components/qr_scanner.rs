@@ -8,7 +8,6 @@ use prism::Context;
 use prism::drawable::Component;
 use ptsd::layout::{Column, Padding, Size, Offset, Stack};
 use ptsd::theme::TextSize;
-use ptsd::navigation::NavigationEvent;
 use uuid::Uuid;
 use image::{ImageBuffer, Rgba};
 
@@ -147,10 +146,7 @@ impl OnChange<Option<String>> for QRCodeScanner {
             self.preview = None;
             self.camera = None;
             if let Some(form) = self.form {ctx.emit(FormEvent::Refresh(form));}
-            let mut on_find = self.on_find.clone();
-            ctx.emit(NavigationEvent::reset_with_fn(move |ctx: &mut Context| {
-                on_find(ctx, code.clone());
-            }));
+            (self.on_find)(ctx, code);
         }
     }
 }

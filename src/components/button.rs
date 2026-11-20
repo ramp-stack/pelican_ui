@@ -339,7 +339,7 @@ impl SecondaryIconButton {
 #[derive(Debug, Component, Clone)]
 pub struct GhostIconButton(Stack, pub interactions::Button);
 impl GhostIconButton {
-    pub fn capture(theme: &Theme, mut on_capture: Box<dyn Callback>) -> Self {
+    pub fn capture(theme: &Theme, is_disabled: bool, mut on_capture: Box<dyn Callback>) -> Self {
         let layout: Stack = Stack::center();
         let on_click = move |ctx: &mut Context, theme: &Theme| (on_capture)(ctx, theme);
 
@@ -362,7 +362,7 @@ impl GhostIconButton {
             Stack::default(),
             interactions::Button::new(
                 default, Some(hover), Some(pressed), Some(disabled), None::<Bin<Stack, IconButton>>,
-                callback, false,
+                callback, is_disabled,
             ),
         )
     }

@@ -137,8 +137,8 @@ pub struct CameraView {
     #[skip] on_capture: Box<dyn Callback>,
 }
 impl CameraView {
-    pub fn new(theme: &Theme, on_capture: Box<dyn Callback>) -> Self {
-        Self {
+    pub fn new(theme: &Theme, disabled: bool, on_capture: Box<dyn Callback>) -> Self {
+        CameraView {
             layout: Stack::new(
                 Offset::Center, Offset::End, Size::Fill, Size::Fill, Padding::default(),
             ),
@@ -148,7 +148,7 @@ impl CameraView {
                 CaptureControls {
                     layout: Column::new(12.0, Offset::Center, Size::Fill, Padding::new(16.0), None),
                     notice: None,
-                    capture: GhostIconButton::capture(theme, on_capture.clone()),
+                    capture: GhostIconButton::capture(theme, disabled, on_capture.clone()),
                 },
             ),
             on_capture,
@@ -160,8 +160,7 @@ impl CameraView {
     pub fn reset(&mut self, theme: &Theme) {
         self.preview.1 = None;
         self.controls.content.notice = None;
-        self.controls.content.capture = GhostIconButton::capture(theme, self.on_capture.clone());
-        self.disable(true);
+        self.controls.content.capture = GhostIconButton::capture(theme, true, self.on_capture.clone());
     }
     pub fn preview(&mut self, image: Image) {
         self.preview.0 = Fit::new(image.dimensions);
@@ -171,8 +170,8 @@ impl CameraView {
         self.controls.content.notice = Some(Text::new(
             theme, message, TextSize::Sm, TextStyle::Secondary, Align::Center, None,
         ));
-        self.controls.content.capture = GhostIconButton::capture(theme, self.on_capture.clone());
-        self.disable(disabled);
+        self.controls.content.capture =
+            GhostIconButton::capture(theme, disabled, self.on_capture.clone());
     }
 }
 
