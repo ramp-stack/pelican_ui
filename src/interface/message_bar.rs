@@ -30,17 +30,28 @@ impl MessageBar {
         theme: &Theme, placeholder: &str, bottom_padding: f32,
         on_submit: impl FnMut(&mut Context, &mut String) + Clone + 'static, valid: impl ValidFn,
     ) -> Self {
-        Self(MessageBarContent::new(theme, placeholder, bottom_padding, on_submit, valid))
+        MessageBar(MessageBarContent::new(theme, placeholder, bottom_padding, on_submit, valid, true))
+    }
+
+    pub fn text_input(
+        theme: &Theme, placeholder: &str, bottom_padding: f32,
+        on_submit: impl FnMut(&mut Context, &mut String) + Clone + 'static, valid: impl ValidFn,
+    ) -> Self {
+        MessageBar(MessageBarContent::new(theme, placeholder, bottom_padding, on_submit, valid, false))
     }
 
     pub fn field(&mut self) -> &mut TextInput {&mut self.0.field}
 }
 impl Drawable for MessageBar {
     fn request_width(&mut self) -> (f32, f32) {
-        self.0.toolbar.inner().request_width();
+        if self.0.attachments {self.0.toolbar.inner().request_width();}
         self.0.request_width()
     }
     fn request_height(&mut self, width: f32) -> (f32, f32) {
+        if !self.0.attachments {
+            self.0.field.inner.keyboard_dismiss_padding(self.0.bottom_padding);
+            return self.0.request_height(width);
+        }
         if self.0.active.is_some() && self.0.panels.inner_ref().is_dismissing() {
             let height = self.0.panels.request_height(width).0;
             self.0.toolbar.inner().layout.limit = Some(height);
@@ -83,20 +94,27 @@ struct MessageBarContent {
     #[skip] initial: bool,
     #[skip] theme: Theme,
     #[skip] on_submit: Box<dyn SubmitFn>,
+    #[skip] valid: Box<dyn ValidFn>,
+    #[skip] attachments: bool,
     #[skip] drafts: Vec<(Uuid, SendEvent)>,
     #[skip] pasting: VecDeque<(Task<Option<SendEvent>>, Option<String>)>,
 }
 impl MessageBarContent {
     pub fn new(
         theme: &Theme, placeholder: &str, bottom_padding: f32,
-        on_submit: impl FnMut(&mut Context, &mut String) + Clone + 'static, valid: impl ValidFn,
+        on_submit: impl FnMut(&mut Context, &mut String) + Clone + 'static,
+        valid: impl ValidFn, attachments: bool,
     ) -> Self {
+        let mut valid = Box::new(valid) as Box<dyn ValidFn>;
+        let valid = Box::new(move |ctx: &mut Context, value: &mut String| {
+            (!attachments && value.trim().is_empty()) || valid.validate(ctx, value)
+        }) as Box<dyn ValidFn>;
         // The composer handles Submit before it reaches the field, so text and
         // attachments are sent by one explicit action.
         let send = (
             Icons::Send,
             Box::new(|_: &mut Context, _: &mut String| {}) as Box<dyn SubmitFn>,
-            Box::new(valid) as Box<dyn ValidFn>,
+            valid.clone(),
         );
         let colors = theme::ButtonColorSet::new(theme.colors(), Variant::Ghost);
         let highlighted =
@@ -210,12 +228,15 @@ impl MessageBarContent {
             initial: true,
             theme: theme.clone(),
             on_submit: Box::new(on_submit),
+            valid,
+            attachments,
             drafts: Vec::new(),
             pasting: VecDeque::new(),
         }
     }
 
     pub fn stage(&mut self, ctx: &mut Context, attachment: SendEvent) {
+        if !self.attachments {return;}
         let keep_panel = matches!(
             (&attachment, self.active),
             (SendEvent::Gif(_), Some(Panel::Gifs)) | (SendEvent::Sticker(_), Some(Panel::Stickers))
@@ -253,6 +274,13 @@ impl MessageBarContent {
 
     pub fn paste(&mut self, ctx: &mut Context) {
         let data = ctx.hardware.get_clipboard();
+        if !self.attachments {
+            if let Some(Data::Text(text)) = data {
+                self.field.insert(ctx, &text);
+                self.field.error(Ok(()));
+            }
+            return;
+        }
         let sticker = Sticker::from_clipboard(ctx);
         let mut fallback = None;
         let prepare = match data {
@@ -283,6 +311,14 @@ impl MessageBarContent {
 
     pub fn submit(&mut self, ctx: &mut Context) {
         if !self.pasting.is_empty() {return;}
+        if !self.attachments {
+            let mut text = self.field.value();
+            if self.valid.validate(ctx, &mut text) {return;}
+            (self.on_submit)(ctx, &mut text);
+            self.field.set_value(ctx, &text);
+            self.refresh_drafts(ctx);
+            return;
+        }
         for (_, attachment) in self.drafts.drain(..) {ctx.emit(attachment);}
         let mut text = self.field.value();
         if !text.is_empty() {(self.on_submit)(ctx, &mut text);}
@@ -291,6 +327,7 @@ impl MessageBarContent {
     }
 
     pub fn show_panel(&mut self, ctx: &Context, panel: Option<Panel>) {
+        if !self.attachments {return;}
         self.keyboard_handoff = None;
         self.handoff_frame.cancel();
         self.panels.inner().reset();
@@ -317,6 +354,7 @@ impl MessageBarContent {
     }
 
     pub fn refresh_panels(&mut self, ctx: &Context) {
+        if !self.attachments {self.panels.display(false); return;}
         let bottom = ctx.window.size.1 - ctx.window.insets.2;
         let width = ctx.window.size.0;
         match &mut self.resting_bottom {
@@ -344,6 +382,7 @@ impl MessageBarContent {
     }
 
     pub fn refresh_toolbar(&mut self, ctx: &Context) {
+        if !self.attachments {self.toolbar.display(false); return;}
         let keyboard_visible = self.custom_keyboard_visible || ctx.hardware.keyboard().visible();
         let pinned = !ctx.window.is_mobile || self.active.is_some()
             || self.keyboard_handoff.is_some()
@@ -399,6 +438,14 @@ impl MessageBarContent {
         {
             self.paste(ctx);
             return vec![];
+        }
+        if !self.attachments {
+            if let Some(action) = event.downcast_ref::<MessageBarEvent>() {
+                if *action == MessageBarEvent::Paste {self.paste(ctx);}
+                return vec![];
+            }
+            if event.downcast_ref::<SendEvent>().is_some() {return vec![];}
+            return vec![event];
         }
         let origin = (
             ctx.window.insets.1 + (ctx.window.area().size.0 - sized.0.0) / 2.0,

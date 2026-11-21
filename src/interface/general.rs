@@ -81,6 +81,9 @@ impl OnEvent<MouseEvent> for Interface {
         if let Some((keyboard, showing)) = self.custom_keyboard() {
             keyboard.observe_mouse(ctx.window, event.clone(), showing);
         }
+        if matches!(event.state, prism::events::MouseState::Scroll(..)) {
+            return crate::components::text::InputScroll::route(event);
+        }
         prism::events![event]
     }
 }
@@ -108,7 +111,7 @@ impl OnEvent<ShowKeyboard> for Interface {
     }
 }
 
-/// An edge-to-edge page whose header and controls overlay, rather than shrink, its content.
+/// A full-window page with controls either over its content or outside its viewport.
 #[derive(Debug, Component, Clone)]
 pub struct FullScreen<C: Drawable + Clone, F: Drawable + Clone = Bin<Stack, Option<Rectangle>>> {
     layout: FullScreenLayout,
@@ -131,10 +134,10 @@ impl<C: Drawable + Clone, F: Drawable + Clone> FullScreen<C, F> {
     }
 }
 impl<C: Drawable + Clone> FullScreen<C> {
-    pub fn without_footer(theme: &Theme, header: Header, content: C) -> Self {
+    pub fn without_footer(theme: &Theme, header: Header, content: C, inset: bool) -> Self {
         let footer = Bin(Stack::default(), None);
         Self {
-            layout: FullScreenLayout::default(),
+            layout: FullScreenLayout { inset, ..FullScreenLayout::default() },
             background: Rectangle::new(crate::theme::Color::black(), 0.0, None),
             content,
             header: FullScreenOverlay::new(theme, header),
@@ -485,20 +488,14 @@ impl Bumper {
     }
 
     pub fn input(theme: &Theme, placeholder: &str, on_submit: impl FnMut(&mut Context, &mut String) + Clone + 'static, valid: impl ValidFn) -> Self {
-        let padding = Padding(24.0, 16.0, 24.0, 8.0);
-        let bar = MessageBar::new(theme, placeholder, padding.3, on_submit, valid);
-        let background = Bin(
-            Stack::new(
-                Offset::Center, Offset::Center, Size::Fill, Size::Fill,
-                Padding(24.0, 0.0, 24.0, 0.0),
-            ),
-            Rectangle::new(theme.colors().get(ptsd::Background::Primary), 0.0, None),
-        );
-        let width = Size::custom(|widths| (widths[0].0.min(423.0), 423.0));
-        let height = Size::custom(|heights| heights[1]);
-        let layout = Stack::new(Offset::Center, Offset::Start, width, height, Padding::default());
-        let content = BumperContent::new(vec![Box::new(bar)], padding);
-        Bumper { layout, background, content }
+        Bumper::composer(theme, placeholder, on_submit, valid, true)
+    }
+
+    pub fn text_input(
+        theme: &Theme, placeholder: &str,
+        on_submit: impl FnMut(&mut Context, &mut String) + Clone + 'static, valid: impl ValidFn,
+    ) -> Self {
+        Bumper::composer(theme, placeholder, on_submit, valid, false)
     }
 
     pub fn message_bar(&mut self) -> Option<&mut MessageBar> {
@@ -578,6 +575,28 @@ impl Bumper {
         let layout = Stack::new(Offset::Center, Offset::Start, width, height, Padding::default());
         Bumper { layout, background, content: BumperContent::new(content, Padding::default()) }
     }
+
+    fn composer(
+        theme: &Theme, placeholder: &str,
+        on_submit: impl FnMut(&mut Context, &mut String) + Clone + 'static,
+        valid: impl ValidFn, attachments: bool,
+    ) -> Self {
+        let padding = Padding(24.0, 16.0, 24.0, 8.0);
+        let bar = if attachments {MessageBar::new(theme, placeholder, padding.3, on_submit, valid)}
+            else {MessageBar::text_input(theme, placeholder, padding.3, on_submit, valid)};
+        let background = Bin(
+            Stack::new(
+                Offset::Center, Offset::Center, Size::Fill, Size::Fill,
+                Padding(24.0, 0.0, 24.0, 0.0),
+            ),
+            Rectangle::new(theme.colors().get(ptsd::Background::Primary), 0.0, None),
+        );
+        let width = Size::custom(|widths| (widths[0].0.min(423.0), 423.0));
+        let height = Size::custom(|heights| heights[1]);
+        let layout = Stack::new(Offset::Center, Offset::Start, width, height, Padding::default());
+        let content = BumperContent::new(vec![Box::new(bar)], padding);
+        Bumper { layout, background, content }
+    }
 }
 
 #[derive(Debug, Component, Clone)]
@@ -631,6 +650,7 @@ impl Body for Screen {
 struct FullScreenLayout {
     header: f32,
     footer: f32,
+    inset: bool,
 }
 impl prism::drawable::Layout for FullScreenLayout {
     fn request_width(&mut self, _: Vec<(f32, f32)>) -> (f32, f32) {(0.0, f32::MAX)}
@@ -643,10 +663,16 @@ impl prism::drawable::Layout for FullScreenLayout {
     fn layout(&mut self, size: (f32, f32)) -> Vec<prism::drawable::Area> {
         let header = self.header.min(size.1);
         let footer = self.footer.min((size.1 - header).max(0.0));
+        let content = match self.inset {
+            true => prism::drawable::Area {
+                offset: (0.0, header), size: (size.0, size.1 - header - footer),
+            },
+            false => prism::drawable::Area { offset: (0.0, 0.0), size },
+        };
         // Restrict overlay hit areas to their strips so media still receives pointer events.
         vec![
             prism::drawable::Area { offset: (0.0, 0.0), size },
-            prism::drawable::Area { offset: (0.0, 0.0), size },
+            content,
             prism::drawable::Area { offset: (0.0, 0.0), size: (size.0, header) },
             prism::drawable::Area { offset: (0.0, size.1 - footer), size: (size.0, footer) },
         ]

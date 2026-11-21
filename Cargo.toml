@@ -32,3 +32,5 @@ unicode-segmentation = "1.13.3"
 ureq = { version = "2", features = ["json"] }
 serde_json = "1"
 futures = "0.3.34"
+linkify = "0.10"
+webbrowser = {version = "1.2", features = ["hardened"]}

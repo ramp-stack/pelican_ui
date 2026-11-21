@@ -1,6 +1,7 @@
 #![allow(clippy::large_enum_variant)]
 use prism::air::Name;
-use prism::drawable::{Component, Drawable};
+use prism::drawable::{Component, Drawable, Instruction, Item, LayoutTree, Rect};
+use prism::events::{DynEvent, ListenCallback, ListenFuture, MouseButton, MouseEvent, MouseState};
 use prism::drawable::text::{Align, Font};
 use prism::Context;
 use ptsd::layout::{Stack, Column, Row, Offset, Size, Padding};
@@ -45,6 +46,8 @@ pub struct Message {
     pub body: MessageContent,
     pub timestamp: Timestamp,
     pub author: Profile,
+    pub status: Option<String>,
+    pub show_info: bool,
     pub on_click: Box<dyn Callback>,
 }
 
@@ -84,6 +87,7 @@ impl MessageGroups {
             }
             if collection.last().is_some_and(|prev| {
                 prev.author != message.author
+                    || prev.status != message.status || prev.show_info != message.show_info
                     || prev.timestamp.as_local().unwrap()
                         .signed_duration_since(message.timestamp.as_local().unwrap())
                         .num_seconds()
@@ -130,15 +134,17 @@ impl MessageGroup {
 
 #[derive(Debug, Clone, Component)]
 pub enum _MessageGroup {
-    Group { layout: Column, msg: _TextMessages, info: MessageInfo },
-    ReceivedGroup { layout: Column, msg: _TextMessages, info: Bin<Row, (Avatar, MessageInfo)> },
-    Direct { layout: Column, msg: _TextMessages, info: MessageInfo },
-    Room { layout: Column, info: MessageInfo, msg: _TextMessages },
+    Group { layout: Column, msg: _TextMessages, info: Option<MessageInfo> },
+    ReceivedGroup { layout: Column, msg: _TextMessages, info: Option<Bin<Row, (Avatar, MessageInfo)>> },
+    Direct { layout: Column, msg: _TextMessages, info: Option<MessageInfo> },
+    Room { layout: Column, info: Option<MessageInfo>, msg: _TextMessages },
 }
 impl _MessageGroup {
     pub fn new(theme: &Theme, messages: Vec<Message>, timestamp: Timestamp, profile: Profile, room: Room) -> Self {
         let photo = profile.pfp.clone();
-        let info = MessageInfo::new(theme, profile.username, timestamp, room);
+        let info = messages.last().filter(|message| message.show_info).map(|message| {
+            MessageInfo::new(theme, profile.username, timestamp, room, message.status.as_deref())
+        });
         let msg = _TextMessages::new(theme, messages, room);
         match room {
             Room::Room => _MessageGroup::Room { layout: Column::start(8.0), msg, info },
@@ -156,7 +162,7 @@ impl _MessageGroup {
                 _MessageGroup::ReceivedGroup {
                     layout: Column::start(8.0),
                     msg,
-                    info: Bin(Row::center(8.0), (avatar, info)),
+                    info: info.map(|info| Bin(Row::center(8.0), (avatar, info))),
                 }
             }
         }
@@ -175,7 +181,7 @@ impl _MessageGroup {
 #[derive(Debug, Clone, Component)]
 pub struct MessageInfo(Row, Option<Text>, Option<Text>, Text);
 impl MessageInfo {
-    pub fn new(theme: &Theme, name: String, timestamp: Timestamp, room: Room) -> Self {
+    pub fn new(theme: &Theme, name: String, timestamp: Timestamp, room: Room, status: Option<&str>) -> Self {
         let name = match room {
             Room::Room => Some(
                 Text::new(theme, &name, TextSize::H5, TextStyle::Heading, Align::Left, None).fit(),
@@ -189,8 +195,12 @@ impl MessageInfo {
             Room::Direct(_) => None,
         };
 
+        let timestamp = match status {
+            Some(status) => format!("{} · {status}", timestamp.precise()),
+            None => timestamp.precise(),
+        };
         let timestamp = Text::new(
-            theme, &timestamp.precise(), TextSize::Sm, TextStyle::Secondary, Align::Left, None,
+            theme, &timestamp, TextSize::Sm, TextStyle::Secondary, Align::Left, None,
         )
         .fit();
         let divider = name.is_some().then_some(
@@ -201,8 +211,8 @@ impl MessageInfo {
     }
 }
 
-#[derive(Debug, Clone, Component)]
-pub struct _TextMessages(Column, Vec<interactions::Button>);
+#[derive(Debug, Clone)]
+pub struct _TextMessages(Bin<Column, Vec<interactions::Button>>);
 impl _TextMessages {
     pub fn new(theme: &Theme, messages: Vec<Message>, room: Room) -> Self {
         let layout = match room {
@@ -229,7 +239,41 @@ impl _TextMessages {
             })
             .collect::<Vec<_>>();
 
-        _TextMessages(layout, bubbles)
+        _TextMessages(Bin(layout, bubbles))
+    }
+}
+
+impl Drawable for _TextMessages {
+    fn request_width(&mut self) -> (f32, f32) {self.0.request_width()}
+    fn request_height(&mut self, width: f32) -> (f32, f32) {self.0.request_height(width)}
+    fn layout(&mut self, size: (f32, f32)) -> LayoutTree {Drawable::layout(&mut self.0, size)}
+    fn draw(&self, layout: &LayoutTree, offset: (f32, f32), bound: Rect) -> Vec<Instruction> {
+        self.0.draw(layout, offset, bound)
+    }
+    fn event(&mut self, ctx: &mut Context, layout: &LayoutTree, event: Box<dyn DynEvent>) {
+        // Resolve a link before the enclosing message button opens its details.
+        // Mobile scroll containers only deliver this press after accepting a tap.
+        if let Some(MouseEvent {position: Some(position), state: MouseState::Pressed(MouseButton::Left)})
+            = event.downcast_ref::<MouseEvent>() {
+            for instruction in self.draw(layout, (0.0, 0.0), (0.0, 0.0, layout.0.0, layout.0.1)) {
+                let (x, y, width, height) = instruction.bound;
+                if position.0 < x || position.0 >= x + width || position.1 < y || position.1 >= y + height {continue;}
+                if let Item::Text(text) = instruction.item
+                    && let Some(url) = Text::link_at(&text, (position.0 - instruction.offset.0, position.1 - instruction.offset.1)) {
+                        Text::open_link(&url);
+                        return;
+                    }
+            }
+        }
+        self.0.event(ctx, layout, event);
+    }
+    fn changed(&mut self) -> ListenFuture<'_> {
+        Box::pin(async move {
+            let callback = self.0.changed().await;
+            Box::new(move |target: &mut dyn std::any::Any, ctx: &mut Context| {
+                callback(&mut target.downcast_mut::<_TextMessages>().unwrap().0, ctx);
+            }) as ListenCallback
+        })
     }
 }
 
@@ -257,7 +301,7 @@ impl _TextMessage {
                     let text = Text::new(
                         theme, message, TextSize::Md, TextStyle::Primary, Align::Left, None,
                     )
-                    .fit();
+                    .fit().links();
                     let background = match style {
                         Room::Group(Direction::Sent) | Room::Direct(Direction::Sent) => {
                             Some(theme.colors().get(colors::Brand))

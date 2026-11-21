@@ -54,6 +54,7 @@ impl TextStyle {
 #[derive(Debug, Clone)]
 pub struct Text {
     inner: PrismText,
+    links: bool,
 }
 impl Text {
     pub fn playback_time(theme: &Theme, seconds: u64) -> Self {
@@ -67,7 +68,7 @@ impl Text {
             let mut inner = PrismText::new(text, font, size, color.into(), Align::Left);
             inner.spans[0].line_height = Some(size * 1.25);
             inner.max_lines = None;
-            Text { inner }
+            Text { inner, links: false }
         }
         .fit()
     }
@@ -77,7 +78,7 @@ impl Text {
         let mut inner = PrismText::new(text, font, size, color.into(), align);
         inner.spans[0].line_height = Some(size * 1.25);
         inner.max_lines = max_lines;
-        Text { inner }
+        Text { inner, links: false }
     }
 
     pub fn default(theme: &Theme, text: &str) -> Self {
@@ -86,10 +87,72 @@ impl Text {
         let mut inner = PrismText::new(text, font, size, color.into(), Align::Center);
         inner.spans[0].line_height = Some(size * 1.25);
         inner.max_lines = None;
-        Text { inner }
+        Text { inner, links: false }
     }
 
     pub fn fit(mut self) -> Self {self.inner = self.inner.fit(); self}
+
+    /// Underline web links and let the surrounding scroller arbitrate taps.
+    pub fn links(mut self) -> Self {self.links = true; self}
+
+    pub fn link_regions(text: &BasicText) -> Vec<(String, Rect)> {
+        let value: String = text.spans.iter().map(|span| span.text.as_str()).collect();
+        let mut finder = linkify::LinkFinder::new();
+        finder.kinds(&[linkify::LinkKind::Url]).url_must_have_scheme(false);
+        let links: Vec<_> = finder.links(&value).filter_map(|link| {
+            let url = link.as_str();
+            let lower = url.to_ascii_lowercase();
+            let url = if lower.starts_with("https://") || lower.starts_with("http://") {
+                url.to_string()
+            } else if url.contains("://") {return None}
+            else {
+                // Do not reinterpret a domain inside a non-web URI as a website.
+                if let Some(prefix) = value[..link.start()].strip_suffix(':') {
+                    let scheme = prefix.rsplit(|c: char| !c.is_ascii_alphanumeric()
+                        && !matches!(c, '+' | '-' | '.')).next().unwrap_or("");
+                    if scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {return None;}
+                }
+                format!("https://{url}")
+            };
+            Some((link.start()..link.end(), url))
+        }).collect();
+        if links.is_empty() {return Vec::new();}
+
+        let mut regions: Vec<(String, Rect)> = Vec::new();
+        let mut geometry = text.clone();
+        let mut byte = 0;
+        for character in text.characters() {
+            // Wrapped leading whitespace and explicit newlines have no glyph.
+            while !value[byte..].starts_with(&character.0) {
+                let Some(skipped) = value[byte..].chars().next().filter(|c| c.is_whitespace()) else {break};
+                byte += skipped.len_utf8();
+            }
+            if !value[byte..].starts_with(&character.0) {break;}
+            let start = byte;
+            byte += character.0.len();
+            let Some((_, url)) = links.iter().find(|(range, _)| range.contains(&start)) else {continue};
+            geometry.cursor = Some(start);
+            let Some((x, y, _, height)) = geometry.cursor_rect() else {continue};
+            geometry.cursor = Some(byte);
+            let (next_x, next_y) = geometry.cursor_position();
+            let width = if next_y == y {(next_x - x).max(character.5)} else {character.5};
+            if let Some((previous, rect)) = regions.last_mut()
+                && previous == url && rect.1 == y && rect.3 == height
+                && (rect.0 + rect.2 - x).abs() < 0.5 {
+                rect.2 = x + width - rect.0;
+            } else {regions.push((url.clone(), (x, y, width, height)));}
+        }
+        regions
+    }
+
+    pub fn link_at(text: &BasicText, position: (f32, f32)) -> Option<String> {
+        Text::link_regions(text).into_iter().find_map(|(url, (x, y, width, height))| {
+            (position.0 >= x && position.0 < x + width
+                && position.1 >= y && position.1 < y + height).then_some(url)
+        })
+    }
+
+    pub fn open_link(url: &str) {let _ = webbrowser::open(url);}
 }
 impl Drawable for Text {
     fn request_width(&mut self) -> (f32, f32) {
@@ -103,10 +166,29 @@ impl Drawable for Text {
     fn request_height(&mut self, width: f32) -> (f32, f32) {self.inner.request_height(width)}
 
     fn draw(&self, layout: &LayoutTree, offset: (f32, f32), bound: Rect) -> Vec<Instruction> {
-        self.inner.draw(layout, offset, bound)
+        let mut instructions = self.inner.draw(layout, offset, bound);
+        if self.links && let Some(span) = self.inner.spans.first() {
+            instructions.extend(Text::link_regions(&self.inner).into_iter().map(|(_, (x, y, width, height))| {
+                Instruction {
+                    offset: (offset.0 + x, offset.1 + y + height - 1.5), bound,
+                    item: Item::Shape(CanvasShape {
+                        stroke: 0.0, width, height: 1.0, angle: 0.0,
+                        color: span.color, variant: ShapeType::Rectangle,
+                    }),
+                }
+            }));
+        }
+        instructions
     }
 
     fn event(&mut self, ctx: &mut Context, layout: &LayoutTree, event: Box<dyn DynEvent>) {
+        if self.links && let Some(MouseEvent {
+            position: Some(position), state: MouseState::Pressed(MouseButton::Left),
+        }) = event.downcast_ref::<MouseEvent>()
+            && let Some(url) = Text::link_at(&self.inner, *position) {
+                Text::open_link(&url);
+                return;
+            }
         self.inner.event(ctx, layout, event);
     }
 }
@@ -128,6 +210,13 @@ pub struct TextEditor {
     caret_visible: bool,
     caret_state: (bool, Option<usize>, Option<usize>),
     window_focused: bool,
+    scroll: f32,
+    viewport: (f32, f32),
+    content_height: f32,
+    visible_caret: Option<(bool, Option<usize>, Option<usize>)>,
+    scroll_press: Option<(Uuid, (f32, f32))>,
+    scroll_travel: f32,
+    scroll_dragging: bool,
 }
 impl TextEditor {
     pub fn new(theme: &Theme, id: Uuid, text: &str, size: TextSize, style: TextStyle, align: Align) -> Self {
@@ -146,6 +235,13 @@ impl TextEditor {
             caret_visible: true,
             caret_state: (false, None, None),
             window_focused: true,
+            scroll: 0.0,
+            viewport: (0.0, 0.0),
+            content_height: 0.0,
+            visible_caret: None,
+            scroll_press: None,
+            scroll_travel: 0.0,
+            scroll_dragging: false,
         }
     }
 
@@ -170,13 +266,24 @@ impl TextEditor {
             caret_visible: true,
             caret_state: (false, None, None),
             window_focused: true,
+            scroll: 0.0,
+            viewport: (0.0, 0.0),
+            content_height: 0.0,
+            visible_caret: None,
+            scroll_press: None,
+            scroll_travel: 0.0,
+            scroll_dragging: false,
         }
     }
 
     pub fn display_cursor(&mut self, display: bool) {
         let inner = &mut self.content.1.0.inner;
         inner.focused = display;
-        if !display {inner.anchor = None; self.scrub = Scrub::default();}
+        if !display {
+            inner.anchor = None;
+            self.scrub = Scrub::default();
+            self.scroll_press = None;
+        }
         self.sync();
     }
 
@@ -273,6 +380,7 @@ impl TextEditor {
     pub fn pointer_released(&mut self) {self.scrub = Scrub::default(); self.sync();}
 
     pub fn notify_change(&mut self, ctx: &mut Context) {
+        self.visible_caret = None;
         self.dirty.cancel();
         self.blink.cancel();
         self.sync();
@@ -299,7 +407,7 @@ impl TextEditor {
     }
 
     pub fn place_cursor(&mut self, pos: (f32, f32)) {
-        self.content.1.0.inner.cursor_click(pos.0, pos.1);
+        self.content.1.0.inner.cursor_click(pos.0, pos.1 + self.scroll);
     }
 
     pub fn sync(&mut self) {
@@ -338,12 +446,30 @@ impl Drawable for TextEditor {
     fn request_width(&mut self) -> (f32, f32) {self.content.request_width()}
     fn request_height(&mut self, width: f32) -> (f32, f32) {
         self.sync();
-        self.content.request_height(width)
+        let height = self.content.request_height(width);
+        self.content_height = height.0;
+        let line_height = self.default_span.line_height.unwrap_or(self.default_span.font_size * 1.25);
+        // Grow to the text's natural height when space permits; a smaller
+        // allocated viewport uses the editor's internal scrolling instead.
+        (height.0.min(line_height), height.1)
     }
     fn layout(&mut self, size: (f32, f32)) -> LayoutTree {
-        let mut layout = Drawable::layout(&mut self.content, size);
+        let state = (self.focused, self.cursor, self.anchor);
+        if self.focused && self.scroll_press.is_none()
+            && (self.visible_caret != Some(state) || self.viewport != size)
+            && let Some((_, y, _, height)) = self.content.1.0.inner.cursor_rect()
+        {
+            if y < self.scroll {self.scroll = y;}
+            else if y + height > self.scroll + size.1 {self.scroll = y + height - size.1;}
+        }
+        self.visible_caret = Some(state);
+        self.viewport = size;
+        self.scroll = self.scroll.clamp(0.0, (self.content_height - size.1).max(0.0));
+        let mut layout = Drawable::layout(&mut self.content, (size.0, self.content_height.max(size.1)));
         let (x, y) = self.content.1.0.inner.cursor_position();
         layout.1[1].0 = (layout.1[0].0.0 + x, layout.1[0].0.1 + y + 2.0);
+        layout.0 = size;
+        for (offset, _) in &mut layout.1 {offset.1 -= self.scroll;}
         layout
     }
     fn draw(&self, sized: &LayoutTree, offset: (f32, f32), bound: Rect) -> Vec<Instruction> {
@@ -351,9 +477,48 @@ impl Drawable for TextEditor {
     }
 
     fn event(&mut self, ctx: &mut Context, sized: &LayoutTree, event: Box<dyn DynEvent>) {
+        if let Some(scroll) = event.downcast_ref::<InputScroll>() {
+            if !scroll.handled.get() && scroll.mouse.position.is_some()
+                && self.content_height > self.viewport.1
+                && let MouseState::Scroll(_, mut delta) = scroll.mouse.state
+                && delta.is_finite()
+            {
+                let next = (self.scroll + delta)
+                    .clamp(0.0, (self.content_height - self.viewport.1).max(0.0));
+                // Wheel scrolling can continue into the page at a field's edge.
+                // A mobile drag stays with its field until the finger lifts.
+                if !ctx.window.is_mobile && next == self.scroll {return;}
+                scroll.handled.set(true);
+                if ctx.window.is_mobile && self.scroll_press.is_some() && !self.scroll_dragging {
+                    self.scroll_travel += delta;
+                    self.scroll_dragging = self.scroll_travel.abs() > 8.0;
+                    delta = if self.scroll_dragging {
+                        self.scroll_travel.signum() * (self.scroll_travel.abs() - 8.0)
+                    } else {0.0};
+                }
+                self.scroll = (self.scroll + delta)
+                    .clamp(0.0, (self.content_height - self.viewport.1).max(0.0));
+            }
+            return;
+        }
+        if let Some(ptsd::events::Press::Pending {id, position}) = event.downcast_ref() {
+            self.scroll_press = None;
+            self.scroll_travel = 0.0;
+            self.scroll_dragging = false;
+            if ctx.window.is_mobile && self.content_height > self.viewport.1
+                && let Some(position) = position
+            {
+                self.scroll_press = Some((*id, *position));
+                ctx.emit(ptsd::events::Press::Claim(*id));
+                return;
+            }
+        }
+        if let Some(ptsd::events::Press::Cancel(id)) = event.downcast_ref()
+            && self.scroll_press.is_some_and(|(press, _)| press == *id)
+        {self.scroll_press = None;}
         if let Some(WindowEvent::Focused(focused)) = event.downcast_ref::<WindowEvent>() {
             self.window_focused = *focused;
-            if !focused {self.scrub = Scrub::default();}
+            if !focused {self.scrub = Scrub::default(); self.scroll_press = None;}
             self.sync();
         } else if let Some(mouse) = event.downcast_ref::<MouseEvent>() {
             match mouse.state {
@@ -364,7 +529,17 @@ impl Drawable for TextEditor {
                 MouseState::Scroll(x, y) if ctx.window.is_mobile => {
                     self.pointer_moved(mouse.position, Some((-x, -y)), ctx.window.is_mobile);
                 }
-                MouseState::Released(MouseButton::Left) => self.pointer_released(),
+                MouseState::Released(MouseButton::Left) => {
+                    if let Some((_, position)) = self.scroll_press.take() {
+                        if !self.scroll_dragging && mouse.position.is_some()
+                            && self.anchor.is_none_or(|anchor| self.cursor == Some(anchor))
+                        {
+                            self.pointer_pressed(position);
+                            ctx.emit(TextInputEvent::Focus {id: self.id()});
+                        }
+                    }
+                    self.pointer_released();
+                }
                 _ => {}
             }
         } else if let Some(KeyboardEvent {
@@ -455,6 +630,43 @@ impl DerefMut for TextEditor {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.dirty.reset(Duration::ZERO);
         &mut self.content.1.0.inner
+    }
+}
+
+/// Offer wheel/drag scrolling to an overflowing editor before the page scroller.
+/// The fallback preserves ordinary page scrolling when no editor accepts it.
+#[derive(Debug, Clone)]
+pub(crate) struct InputScroll {
+    mouse: MouseEvent,
+    handled: std::rc::Rc<std::cell::Cell<bool>>,
+    fallback: bool,
+}
+
+impl InputScroll {
+    pub(crate) fn route(mouse: MouseEvent) -> Vec<Box<dyn DynEvent>> {
+        let probe = InputScroll {
+            mouse, handled: std::rc::Rc::new(std::cell::Cell::new(false)), fallback: false,
+        };
+        let fallback = InputScroll {fallback: true, ..probe.clone()};
+        prism::events![probe, fallback]
+    }
+}
+
+impl DynEvent for InputScroll {
+    fn pass_dyn(&self, ctx: &mut Context, children: &mut [prism::events::ChildEvent<'_, Box<dyn DynEvent>>]) {
+        if self.fallback {
+            if !self.handled.get() {self.mouse.pass_dyn(ctx, children);}
+            return;
+        }
+        let mut events: Vec<Option<MouseEvent>> = children.iter().map(|_| None).collect();
+        let mut slots: Vec<_> = children.iter().zip(&mut events)
+            .map(|(child, event)| prism::events::ChildEvent {area: child.area, event}).collect();
+        prism::events::Event::pass(&self.mouse, ctx, &mut slots);
+        for (child, mouse) in children.iter_mut().zip(events) {
+            *child.event = mouse.map(|mouse| Box::new(InputScroll {
+                mouse, handled: self.handled.clone(), fallback: false,
+            }) as Box<dyn DynEvent>);
+        }
     }
 }
 

@@ -26,11 +26,11 @@ impl DataItem {
             Column::new(16.0, Offset::Start, Size::Fill, Padding::default(), None),
             Text::new(theme, label, TextSize::H5, TextStyle::Heading, Align::Left, None).fit(),
             secondary.map(|text| {
-                Text::new(theme, text, TextSize::Md, TextStyle::Primary, Align::Left, None)
+                Text::new(theme, text, TextSize::Md, TextStyle::Primary, Align::Left, None).links()
             }),
             Some(Text::new(
                 theme, description, TextSize::Sm, TextStyle::Secondary, Align::Left, None,
-            )),
+            ).links()),
             None,
             None,
             quick_actions.map(|actions| QuickActions::new(theme, Offset::Start, actions)),
