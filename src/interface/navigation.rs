@@ -2,13 +2,15 @@ use prism::Context;
 use prism::drawable::{Area, Component, Drawable, Layout};
 use prism::drawable::text::Align;
 use prism::drawable::Svg;
-use ptsd::display::Bin;
+use prism::events::{on_change, OnChange};
+use ptsd::display::{Bin, Opt};
 use ptsd::layout::{Row, Column, Size, Padding, Offset, Stack};
 use ptsd::interactions;
+use ptsd::number::Number;
 pub use ptsd::navigation::{NavigationEvent, AppPage, Flow, FlowContainer};
 
 use crate::theme::{self, Theme, Color, Variant, Icons};
-use crate::components::{Icon, AspectRatioImage, Rectangle};
+use crate::components::{Icon, AspectRatioImage, Rectangle, Circle};
 use crate::components::text::{TextStyle, Text};
 use crate::components::avatar::{Avatar, AvatarValue, AvatarSize};
 use crate::components::button::{Button, ButtonStyle, ButtonSize, ButtonWidth, IconButton};
@@ -19,18 +21,20 @@ pub struct RootInfo {
     pub label: String,
     pub avatar: Option<AvatarValue>,
     pub page: Option<Box<dyn AppPage>>,
+    pub badge: Number,
 }
 impl RootInfo {
-    pub fn icon(icon: Icons, label: &str, page: Box<dyn AppPage>) -> Self {
-        RootInfo { icon, label: label.to_string(), avatar: None, page: Some(page) }
+    pub fn icon(icon: Icons, label: &str, page: Box<dyn AppPage>, badge: impl Into<Number>) -> Self {
+        RootInfo { icon, label: label.to_string(), avatar: None, page: Some(page), badge: badge.into() }
     }
 
-    pub fn avatar(avatar: impl Into<AvatarValue>, label: &str, page: Box<dyn AppPage>) -> Self {
+    pub fn avatar(avatar: impl Into<AvatarValue>, label: &str, page: Box<dyn AppPage>, badge: impl Into<Number>) -> Self {
         RootInfo {
             icon: Icons::Profile,
             label: label.to_string(),
             avatar: Some(avatar.into()),
             page: Some(page),
+            badge: badge.into(),
         }
     }
 }
@@ -38,67 +42,39 @@ impl RootInfo {
 #[derive(Debug, Component, Clone)]
 pub struct NavigatorSelectable(Stack, interactions::Selectable, #[skip] Option<String>);
 impl NavigatorSelectable {
-    pub fn desktop_icon(
-        theme: &Theme, icon: Icons, label: &str, layout: Stack,
-        mut on_click: impl FnMut(&mut Context, &Theme) + Clone + 'static, is_selected: bool,
-        group_id: uuid::Uuid,
-    ) -> Self {
+    pub fn desktop_root(theme: &Theme, info: RootInfo, layout: Stack, is_selected: bool, group_id: uuid::Uuid) -> Self {
         let colors = theme::ButtonColorSet::new(theme.colors(), Variant::Ghost);
         let [default, selected] = [colors.default, colors.pressed].map(|colors| {
-            let font_size = ButtonSize::Large.font();
-            let icon_size = ButtonSize::Large.icon();
             let text = Text::new(
-                theme, label, font_size, TextStyle::Label(colors.label), Align::Left, None,
-            )
-            .fit();
-            let icon = Icon::new(theme, icon, Some(colors.label), icon_size);
+                theme, &info.label, ButtonSize::Large.font(), TextStyle::Label(colors.label),
+                Align::Left, None,
+            ).fit();
+            let content: Box<dyn Drawable> = match &info.avatar {
+                Some(avatar) => Box::new(Avatar::new(
+                    theme, avatar.clone(), None, AvatarSize::Xs, None,
+                )),
+                None => Box::new(Icon::new(
+                    theme, info.icon, Some(colors.label), ButtonSize::Large.icon(),
+                )),
+            };
+            let face = NavigatorFace::new(theme, content, info.badge.clone());
             Bin(
                 layout.clone(),
                 Button::new(
-                    vec![Box::new(icon), Box::new(text)], ButtonSize::Large, ButtonWidth::Fill,
+                    vec![Box::new(face), Box::new(text)], ButtonSize::Large, ButtonWidth::Fill,
                     Offset::Start, colors.background, colors.outline,
                 ),
             )
         });
 
-        let theme = theme.clone();
-        let callback = move |ctx: &mut Context| (on_click)(ctx, &theme);
+        let root = info.label;
+        let target = root.clone();
+        let callback = move |ctx: &mut Context| ctx.emit(NavigationEvent::root(&target));
         let mut selectable = interactions::Selectable::new(
             default, selected, is_selected, false, callback, group_id,
         );
         selectable.automatic_selection(false);
-        NavigatorSelectable(Stack::default(), selectable, Some(label.to_string()))
-    }
-
-    pub fn desktop_avatar(
-        theme: &Theme, avatar: impl Into<AvatarValue>, label: &str, layout: Stack,
-        mut on_click: impl FnMut(&mut Context, &Theme) + Clone + 'static, is_selected: bool,
-        group_id: uuid::Uuid,
-    ) -> Self {
-        let avatar = avatar.into();
-        let colors = theme::ButtonColorSet::new(theme.colors(), Variant::Ghost);
-        let [default, selected] = [colors.default, colors.pressed].map(|colors| {
-            let font_size = ButtonSize::Large.font();
-            let text = Text::new(
-                theme, label, font_size, TextStyle::Label(colors.label), Align::Left, None,
-            )
-            .fit();
-            let avatar = Avatar::new(theme, avatar.clone(), None, AvatarSize::Xs, None);
-            Bin(
-                layout.clone(),
-                Button::new(
-                    vec![Box::new(avatar), Box::new(text)], ButtonSize::Large, ButtonWidth::Fill,
-                    Offset::Start, colors.background, colors.outline,
-                ),
-            )
-        });
-        let theme = theme.clone();
-        let callback = Box::new(move |ctx: &mut Context| (on_click)(ctx, &theme));
-        let mut selectable = interactions::Selectable::new(
-            default, selected, is_selected, false, callback, group_id,
-        );
-        selectable.automatic_selection(false);
-        NavigatorSelectable(Stack::default(), selectable, Some(label.to_string()))
+        NavigatorSelectable(Stack::default(), selectable, Some(root))
     }
 
     pub fn mobile(
@@ -110,55 +86,44 @@ impl NavigatorSelectable {
             Offset::Center, Offset::Center, Size::custom(|_| (48.0, f32::MAX)), Size::Fit, padding,
         );
 
-        let avatar: Option<AvatarValue> = None;
-        let root: Option<String> = None;
         let mut on_click = on_click;
         let colors = theme::ButtonColorSet::new(theme.colors(), Variant::Ghost);
         let [default, selected] = [colors.disabled, colors.default].map(|colors| {
-            let content: Box<dyn Drawable> = match &avatar {
-                Some(avatar) => Box::new(NavigatorAvatar(
-                    Stack::new(
-                        Offset::Center, Offset::Center, Size::Static(36.0), Size::Static(36.0),
-                        Padding::default(),
-                    ),
-                    Rectangle::new(colors.background, 8.0, Some((1.0, colors.outline))),
-                    Avatar::new(theme, avatar.clone(), None, AvatarSize::Sm, None),
-                )),
-                None => Box::new(IconButton::new(
+            let content = IconButton::new(
                     theme, icon, ButtonStyle::Ghost, ButtonSize::Medium, colors.background,
                     colors.outline, colors.label,
-                )),
-            };
+                );
             Bin(layout.clone(), content)
         });
 
         let theme = theme.clone();
         let callback = Box::new(move |ctx: &mut Context| (on_click)(ctx, &theme));
-        let mut selectable = interactions::Selectable::new(
+        let selectable = interactions::Selectable::new(
             default, selected, is_selected, false, callback, group_id,
         );
-        selectable.automatic_selection(root.is_none());
-        NavigatorSelectable(Stack::default(), selectable, root)
+        NavigatorSelectable(Stack::default(), selectable, None)
     }
 
     pub fn mobile_root(theme: &Theme, info: RootInfo, layout: Stack, is_selected: bool, group_id: uuid::Uuid) -> Self {
         let colors = theme::ButtonColorSet::new(theme.colors(), Variant::Ghost);
         let [default, selected] = [colors.disabled, colors.default].map(|colors| {
             let content: Box<dyn Drawable> = match &info.avatar {
-                Some(avatar) => Box::new(NavigatorAvatar(
+                Some(avatar) => Box::new(Bin(
                     Stack::new(
                         Offset::Center, Offset::Center, Size::Static(36.0), Size::Static(36.0),
                         Padding::default(),
                     ),
-                    Rectangle::new(colors.background, 8.0, Some((1.0, colors.outline))),
-                    Avatar::new(theme, avatar.clone(), None, AvatarSize::Sm, None),
+                    (
+                        Rectangle::new(colors.background, 8.0, Some((1.0, colors.outline))),
+                        Avatar::new(theme, avatar.clone(), None, AvatarSize::Sm, None),
+                    ),
                 )),
                 None => Box::new(IconButton::new(
                     theme, info.icon, ButtonStyle::Ghost, ButtonSize::Medium, colors.background,
                     colors.outline, colors.label,
                 )),
             };
-            Bin(layout.clone(), content)
+            Bin(layout.clone(), NavigatorFace::new(theme, content, info.badge.clone()))
         });
 
         let root = info.label;
@@ -217,24 +182,14 @@ impl Navigator {
         let mut has_profile = false;
 
         navigation.into_iter().for_each(|info| {
-            let root = info.label.to_string();
-            let closure =
-                move |ctx: &mut Context, _: &Theme| ctx.emit(NavigationEvent::root(&root.clone()));
-
             let layout = Stack::new(
                 Offset::Center, Offset::Center, Size::Fit, Size::Fit, Padding(16.0, 0.0, 16.0, 0.0),
             );
-            match info.avatar {
-                Some(a) => {
-                    has_profile = true;
-                    bot_col.push(NavigatorSelectable::desktop_avatar(
-                        theme, a, &info.label, layout, closure, 0 == i, group_id,
-                    ));
-                }
-                None => top_col.push(NavigatorSelectable::desktop_icon(
-                    theme, info.icon, &info.label, layout, closure, 0 == i, group_id,
-                )),
-            };
+            let column = if info.avatar.is_some() {
+                has_profile = true;
+                &mut bot_col
+            } else {&mut top_col};
+            column.push(NavigatorSelectable::desktop_root(theme, info, layout, i == 0, group_id));
             i += 1;
         });
 
@@ -298,20 +253,10 @@ impl Navigator {
         let group_id = uuid::Uuid::new_v4();
 
         for (index, info) in navigation.into_iter().enumerate() {
-            let root = info.label.to_string();
-            let closure =
-                move |ctx: &mut Context, _: &Theme| ctx.emit(NavigationEvent::root(&root.clone()));
             let layout = Stack::new(
                 Offset::Center, Offset::Center, Size::Fit, Size::Fit, Padding(0.0, 48.0, 0.0, 48.0),
             );
-            buttons.push(match info.avatar {
-                Some(avatar) => NavigatorSelectable::desktop_avatar(
-                    theme, avatar, &info.label, layout, closure, index == 0, group_id,
-                ),
-                None => NavigatorSelectable::desktop_icon(
-                    theme, info.icon, &info.label, layout, closure, index == 0, group_id,
-                ),
-            });
+            buttons.push(NavigatorSelectable::desktop_root(theme, info, layout, index == 0, group_id));
         }
 
         let wordmark = theme.brand().wordmark.clone();
@@ -401,4 +346,23 @@ impl Layout for MobileTabLayout {
 }
 
 #[derive(Debug, Component, Clone)]
-struct NavigatorAvatar(Stack, Rectangle, Avatar);
+struct NavigatorFace(
+    Stack, Box<dyn Drawable>, Opt<Bin<Stack, (Circle, Circle)>>, #[skip] Number,
+);
+impl NavigatorFace {
+    pub fn new(theme: &Theme, content: impl Drawable, mut badge: Number) -> Self {
+        let visible = badge.value() > 0.0;
+        let dot = Bin(Stack::center(), (
+            Circle::new(12.0, theme.colors().get(ptsd::Background::Primary), false),
+            Circle::new(8.0, theme.colors().get(ptsd::Brand), false),
+        ));
+        NavigatorFace(
+            Stack::new(Offset::End, Offset::Start, Size::Fit, Size::Fit, Padding::default()),
+            Box::new(content), Opt::new(dot, visible), badge,
+        )
+    }
+}
+#[on_change(self.3.changed())]
+impl OnChange<f64> for NavigatorFace {
+    fn on_change(&mut self, _: &mut Context, count: f64) {self.2.display(count > 0.0);}
+}

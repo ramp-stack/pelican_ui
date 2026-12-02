@@ -24,6 +24,14 @@ use crate::Task;
 use crate::interface::system::{Panel, Panels};
 
 #[derive(Debug, Clone)]
+pub struct MessageDraft {
+    pub id: Uuid,
+    pub text: String,
+    pub attachments: Vec<(Uuid, SendEvent)>,
+    pub preparing: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct MessageBar(MessageBarContent);
 impl MessageBar {
     pub fn new(
@@ -41,6 +49,36 @@ impl MessageBar {
     }
 
     pub fn field(&mut self) -> &mut TextInput {&mut self.0.field}
+
+    pub fn draft(&self) -> MessageDraft {
+        MessageDraft {
+            id: self.0.field.id(), text: self.0.field.value(),
+            attachments: self.0.drafts.clone(), preparing: !self.0.pasting.is_empty(),
+        }
+    }
+
+    pub fn pending(&mut self, ctx: &mut Context, pending: bool) {
+        self.0.submission_pending = pending;
+        self.0.refresh_submission(ctx);
+    }
+
+    pub fn error(&mut self, ctx: &mut Context, error: Option<String>) {
+        self.0.field.error(error.map_or(Ok(()), Err));
+        self.0.field.refresh(ctx);
+    }
+
+    /// Commit only the text and attachments that the caller approved. Edits made
+    /// during an asynchronous check stay in the composer for a fresh submission.
+    pub fn commit(&mut self, ctx: &mut Context, approved: &MessageDraft) -> bool {
+        let matches = !approved.preparing && self.0.pasting.is_empty()
+            && approved.id == self.0.field.id() && approved.text == self.0.field.value()
+            && approved.attachments.iter().map(|(id, _)| id)
+                .eq(self.0.drafts.iter().map(|(id, _)| id));
+        self.0.submission_pending = false;
+        self.0.refresh_submission(ctx);
+        if !matches {return false;}
+        self.0.submit(ctx)
+    }
 }
 impl Drawable for MessageBar {
     fn request_width(&mut self) -> (f32, f32) {
@@ -96,6 +134,7 @@ struct MessageBarContent {
     #[skip] on_submit: Box<dyn SubmitFn>,
     #[skip] valid: Box<dyn ValidFn>,
     #[skip] attachments: bool,
+    #[skip] submission_pending: bool,
     #[skip] drafts: Vec<(Uuid, SendEvent)>,
     #[skip] pasting: VecDeque<(Task<Option<SendEvent>>, Option<String>)>,
 }
@@ -230,6 +269,7 @@ impl MessageBarContent {
             on_submit: Box::new(on_submit),
             valid,
             attachments,
+            submission_pending: false,
             drafts: Vec::new(),
             pasting: VecDeque::new(),
         }
@@ -267,9 +307,13 @@ impl MessageBarContent {
             )) as Box<dyn Drawable>
         });
         self.field.set_preview(preview);
+        self.refresh_submission(ctx);
+    }
+
+    fn refresh_submission(&mut self, ctx: &mut Context) {
         self.field.additional_value(ctx, !self.drafts.is_empty());
-        self.field.submit_on_enter(self.drafts.is_empty() && self.pasting.is_empty());
-        self.field.submit_enabled(ctx, self.pasting.is_empty());
+        self.field.submit_on_enter(self.drafts.is_empty() && self.pasting.is_empty() && !self.submission_pending);
+        self.field.submit_enabled(ctx, self.pasting.is_empty() && !self.submission_pending);
     }
 
     pub fn paste(&mut self, ctx: &mut Context) {
@@ -309,21 +353,23 @@ impl MessageBarContent {
         self.refresh_drafts(ctx);
     }
 
-    pub fn submit(&mut self, ctx: &mut Context) {
-        if !self.pasting.is_empty() {return;}
+    pub fn submit(&mut self, ctx: &mut Context) -> bool {
+        if self.submission_pending || !self.pasting.is_empty() {return false;}
         if !self.attachments {
             let mut text = self.field.value();
-            if self.valid.validate(ctx, &mut text) {return;}
+            if self.valid.validate(ctx, &mut text) {return false;}
             (self.on_submit)(ctx, &mut text);
             self.field.set_value(ctx, &text);
             self.refresh_drafts(ctx);
-            return;
+            return true;
         }
+        if self.drafts.is_empty() && self.field.value().is_empty() {return false;}
         for (_, attachment) in self.drafts.drain(..) {ctx.emit(attachment);}
         let mut text = self.field.value();
         if !text.is_empty() {(self.on_submit)(ctx, &mut text);}
         self.field.set_value(ctx, "");
         self.refresh_drafts(ctx);
+        true
     }
 
     pub fn show_panel(&mut self, ctx: &Context, panel: Option<Panel>) {

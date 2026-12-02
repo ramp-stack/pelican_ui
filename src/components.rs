@@ -41,7 +41,7 @@ pub use searchbar::{SearchBar, SearchbarEvent};
 mod sticker;
 pub use sticker::{Sticker, StickerView, StickerPack, StickerPackAction};
 mod gif;
-pub use gif::{Gifs, Gif, GifPlayer, GifBatch, GifError};
+pub use gif::{Gifs, Gif, GifPlayer, GifBatch, GifError, CheckedMediaPlayer};
 mod media_pages;
 pub use media_pages::{
     FittedPhoto, MediaBadge, PlaybackView, PlaybackAction, ScrubPhase,

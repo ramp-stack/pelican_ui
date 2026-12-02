@@ -1,19 +1,22 @@
 #![allow(clippy::large_enum_variant)]
 use prism::air::Name;
 use prism::drawable::{Component, Drawable, Instruction, Item, LayoutTree, Rect};
-use prism::events::{DynEvent, ListenCallback, ListenFuture, MouseButton, MouseEvent, MouseState};
+use prism::events::{DynEvent, ListenCallback, ListenFuture, MouseButton, MouseEvent, MouseState, OnChange, on_change};
 use prism::drawable::text::{Align, Font};
+use prism::drawable::shape::Variant;
 use prism::Context;
+use media::{Image, Pixel};
 use ptsd::layout::{Stack, Column, Row, Offset, Size, Padding};
 use ptsd::display::Bin;
 use ptsd::utils::Timestamp;
 use ptsd::{colors, interactions};
 use unicode_segmentation::UnicodeSegmentation;
-pub use ptsd::media::{MessageContent, SystemMessage, SendEvent, AttachmentEvent};
+pub use ptsd::media::{MessageContent, SystemMessage, SendEvent, AttachmentEvent, MediaProgress};
 
 use crate::Callback;
 use crate::theme::Theme;
-use crate::components::{Rectangle, StickerView, GifPlayer, PhotoView, VideoView};
+use crate::components::{Rectangle, MaskedImage, StickerView, GifPlayer, PhotoView, VideoView};
+use crate::components::gif::CheckedMediaPlayer;
 use crate::components::avatar::{AvatarSize, AvatarContent, Avatar};
 use crate::components::text::{Text, TextSize, TextStyle};
 
@@ -48,6 +51,9 @@ pub struct Message {
     pub author: Profile,
     pub status: Option<String>,
     pub show_info: bool,
+    pub obscured: bool,
+    pub checking: bool,
+    pub progress: Option<MediaProgress>,
     pub on_click: Box<dyn Callback>,
 }
 
@@ -212,7 +218,7 @@ impl MessageInfo {
 }
 
 #[derive(Debug, Clone)]
-pub struct _TextMessages(Bin<Column, Vec<interactions::Button>>);
+pub struct _TextMessages(Bin<Column, Vec<MessageButton>>);
 impl _TextMessages {
     pub fn new(theme: &Theme, messages: Vec<Message>, room: Room) -> Self {
         let layout = match room {
@@ -228,18 +234,49 @@ impl _TextMessages {
 
         let bubbles = messages.into_iter()
             .map(|message| {
-                let bubble = _TextMessage::new(theme, &message.body, room);
+                let bubble = if message.checking {
+                    _TextMessage::checking(theme, &message.body, message.progress.as_ref())
+                } else if message.obscured {
+                    _TextMessage::covered(theme, &message.body)
+                } else if let Some(progress) = &message.progress {
+                    _TextMessage::checking(theme, &message.body, Some(progress))
+                } else {_TextMessage::new(theme, &message.body, room)};
                 let theme = theme.clone();
                 let mut on_click = message.on_click;
                 let callback = Box::new(move |ctx: &mut Context| (on_click)(ctx, &theme));
-                interactions::Button::new(
+                let mut button = interactions::Button::new(
                     bubble, None::<_TextMessage>, None::<_TextMessage>, None::<_TextMessage>,
                     None::<_TextMessage>, callback, false,
-                )
+                );
+                button.disable(message.checking);
+                MessageButton {layout: Stack::default(), button, progress: message.progress}
             })
             .collect::<Vec<_>>();
 
         _TextMessages(Bin(layout, bubbles))
+    }
+}
+
+#[derive(Debug, Clone, Component)]
+struct MessageButton {
+    layout: Stack,
+    button: interactions::Button,
+    #[skip] progress: Option<MediaProgress>,
+}
+
+#[on_change(async {
+    let Some(progress) = self.progress.as_mut() else {return std::future::pending().await;};
+    loop {
+        let state = progress.next().await;
+        if state.complete || state.flagged || state.failed {
+            return state.complete && !state.flagged && !state.failed;
+        }
+    }
+})]
+impl OnChange<bool> for MessageButton {
+    fn on_change(&mut self, _: &mut Context, approved: bool) {
+        self.button.disable(!approved);
+        self.progress = None;
     }
 }
 
@@ -286,8 +323,126 @@ pub enum _TextMessage {
     Photo { layout: Stack, photo: PhotoView },
     Video { layout: Stack, video: VideoView },
     System { layout: Stack, text: SystemMessageView },
+    Checking { layout: Stack, background: Rectangle, preview: Option<MaskedImage> },
+    Progressive { layout: Stack, player: CheckedMediaPlayer },
+    Covered {
+        layout: Stack,
+        background: Rectangle,
+        preview: Option<MaskedImage>,
+        labels: Bin<Stack, Bin<Column, (Text, Text)>>,
+    },
 }
 impl _TextMessage {
+    fn checking(theme: &Theme, message: &MessageContent, progress: Option<&MediaProgress>) -> Self {
+        // Match the normal bubble's bounds so finishing a local check does not
+        // shift the conversation. An unchecked still is only a blurred preview;
+        // progressive playback displays frames inside its approved boundary.
+        let (width, height, max_width, max_height) = match message {
+            MessageContent::Photo(photo) => {
+                let (width, height) = photo.size();
+                (width, height, 240.0, 320.0)
+            }
+            MessageContent::Video(video) => {
+                let (width, height) = video.poster.size();
+                (width, height, 240.0, 320.0)
+            }
+            MessageContent::Gif(gif) => (gif.width, gif.height, 200.0, 280.0),
+            // Sticker bubbles use a fixed square footprint.
+            _ => (1, 1, 120.0, 120.0),
+        };
+        let (width, height) = (width.max(1) as f32, height.max(1) as f32);
+        let scale = (max_width / width).min(max_height / height);
+        let size = ((width * scale).round(), (height * scale).round());
+        let background = theme.colors().get(colors::Background::Secondary);
+        let preview = Self::obscured_image(message, background.into());
+        if let Some(progress) = progress {
+            return Self::Progressive {
+                layout: Stack::default(),
+                player: CheckedMediaPlayer::new(theme, progress, size, 16.0, preview.map(|image| image.0)),
+            };
+        }
+        Self::Checking {
+            layout: Stack::new(
+                Offset::Center, Offset::Center, Size::Static(size.0), Size::Static(size.1),
+                Padding::default(),
+            ),
+            background: Rectangle::new(background, 16.0, None),
+            preview,
+        }
+    }
+
+    fn covered(theme: &Theme, message: &MessageContent) -> Self {
+        let background = theme.colors().get(colors::Background::Secondary);
+        let preview = Self::obscured_image(message, background.into());
+        let labels = Bin(
+            Stack::new(
+                Offset::Center, Offset::Center, Size::Fill, Size::Fit, Padding::new(16.0),
+            ),
+            Bin(
+                Column::new(8.0, Offset::Center, Size::Fit, Padding::default(), None),
+                (
+                    Text::new(theme, "Media hidden", TextSize::Md, TextStyle::Heading, Align::Center, None),
+                    Text::new(theme, "Tap to review", TextSize::Sm, TextStyle::Secondary, Align::Center, None),
+                ),
+            ),
+        );
+        Self::Covered {
+            layout: Stack::new(
+                Offset::Center, Offset::Center, Size::custom(|_| (0.0, 240.0)),
+                Size::custom(|children| {
+                    let height = children.last().map_or(160.0, |size| size.1.max(160.0));
+                    (height, height)
+                }), Padding::default(),
+            ),
+            background: Rectangle::new(background, 16.0, None),
+            preview,
+            labels,
+        }
+    }
+
+    fn obscured_image(message: &MessageContent, background: prism::drawable::Color) -> Option<MaskedImage> {
+        let thumbnail = match message {
+            MessageContent::Photo(photo) => Self::jpeg_thumbnail(photo.jpeg())?,
+            MessageContent::Video(video) => Self::jpeg_thumbnail(video.poster.jpeg())?,
+            MessageContent::Sticker(sticker) => {
+                let image = sticker.image();
+                let (width, height) = image.dimensions;
+                if width == 0 || height == 0 {return None;}
+                let pixels = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(
+                    width, height, image.as_ref(),
+                )?;
+                image::imageops::thumbnail(&pixels, 8, 8)
+            }
+            // In particular, never create a GIF player or download its preview
+            // while the message is covered.
+            _ => return None,
+        };
+        let blurred = image::imageops::blur(&thumbnail, 3.0);
+        let backdrop = [background.0, background.1, background.2];
+        let pixels = blurred.pixels().map(|pixel| {
+            let alpha = pixel[3] as u32;
+            let [red, green, blue] = [0, 1, 2].map(|index| {
+                let base = backdrop[index] as u32;
+                let channel = (pixel[index] as u32 * alpha + base * (255 - alpha)) / 255;
+                ((channel + base * 3) / 4) as u8
+            });
+            Pixel {red, green, blue, alpha: 255}
+        }).collect();
+        Some(MaskedImage(
+            Image::new(blurred.dimensions(), pixels), Variant::RoundedRectangle(16.0),
+        ))
+    }
+
+    fn jpeg_thumbnail(bytes: &[u8]) -> Option<image::RgbaImage> {
+        // Decode at JPEG's reduced resolution, then retain at most 8x8 pixels.
+        // Only this heavily blurred derivative is ever attached to the view.
+        let mut decoder = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+        decoder.scale(8, 8).ok()?;
+        let image = image::DynamicImage::from_decoder(decoder).ok()?.to_rgba8();
+        if image.width() == 0 || image.height() == 0 {return None;}
+        Some(image::imageops::thumbnail(&image, 8, 8))
+    }
+
     pub fn new(theme: &Theme, message: &MessageContent, style: Room) -> Self {
         match message {
             MessageContent::Text(message) => {

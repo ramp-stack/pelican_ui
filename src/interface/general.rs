@@ -180,7 +180,7 @@ pub struct Page {
 impl Page {
     pub fn new(header: Header, content: Content, bumper: Option<Bumper>) -> Self {
         Page {
-            layout: Column::new(12.0, Offset::Center, Size::Fill, Padding::default(), None),
+            layout: Column::prioritized(12.0, Offset::Center, Size::Fill, Padding::default(), None, 2),
             header,
             content,
             bumper,
@@ -209,7 +209,7 @@ pub struct Header {
 impl Header {
     pub fn home(theme: &Theme, title: &str, icon: Option<(Icons, Box<dyn Callback>)>) -> Self {
         let text =
-            Text::new(theme, title, TextSize::H3, TextStyle::Heading, Align::Center, Some(1));
+            Text::new(theme, title, TextSize::H3, TextStyle::Heading, Align::Center, None);
 
 
         let right: Option<(Icons, Box<dyn Callback>)> = icon;
@@ -225,7 +225,7 @@ impl Header {
 
     pub fn home_leading(theme: &Theme, title: &str, icon: Option<(Icons, Box<dyn Callback>)>) -> Self {
         let text =
-            Text::new(theme, title, TextSize::H3, TextStyle::Heading, Align::Center, Some(1));
+            Text::new(theme, title, TextSize::H3, TextStyle::Heading, Align::Center, None);
 
         let left: Option<(Icons, Box<dyn Callback>)> = icon;
 
@@ -242,7 +242,7 @@ impl Header {
     pub fn stack(theme: &Theme, title: &str, icon: Option<(Icons, Box<dyn Callback>)>) -> Self {
         let closure = |ctx: &mut Context, _: &Theme| ctx.emit(NavigationEvent::Pop);
         let text =
-            Text::new(theme, title, TextSize::H4, TextStyle::Heading, Align::Center, Some(1));
+            Text::new(theme, title, TextSize::H4, TextStyle::Heading, Align::Center, None);
 
         let left: Option<(Icons, Box<dyn Callback>)> = Some((Icons::Left, Box::new(closure)));
         let right: Option<(Icons, Box<dyn Callback>)> = icon;
@@ -259,7 +259,7 @@ impl Header {
     pub fn stack_end(theme: &Theme, title: &str) -> Self {
         let closure = move |ctx: &mut Context, _: &Theme| ctx.emit(NavigationEvent::Reset);
         let text =
-            Text::new(theme, title, TextSize::H4, TextStyle::Heading, Align::Center, Some(1));
+            Text::new(theme, title, TextSize::H4, TextStyle::Heading, Align::Center, None);
 
         let left: Option<(Icons, Box<dyn Callback>)> = Some((Icons::Close, Box::new(closure)));
 
@@ -323,7 +323,7 @@ impl Header {
                 (
                     Avatar::new(theme, avatar, None, AvatarSize::Sm, None),
                     Text::new(
-                        theme, &title, TextSize::H4, TextStyle::Heading, Align::Center, Some(1),
+                        theme, &title, TextSize::H4, TextStyle::Heading, Align::Center, None,
                     ),
                 ),
             ));
@@ -348,7 +348,7 @@ pub struct MessageHeader(Column, AvatarGroup, Text);
 impl MessageHeader {
     pub fn new(theme: &Theme, title: String, profiles: Vec<Profile>) -> Self {
         let text =
-            Text::new(theme, &title, TextSize::H4, TextStyle::Heading, Align::Center, Some(1));
+            Text::new(theme, &title, TextSize::H4, TextStyle::Heading, Align::Center, None);
         let avatars = profiles.iter().map(|p| p.pfp.clone()).collect::<Vec<_>>();
         MessageHeader(Column::center(8.0), AvatarGroup::new(theme, avatars), text)
     }
@@ -519,6 +519,15 @@ impl Bumper {
             background,
             content: BumperContent::new(vec![Box::new(alert)], Padding(24.0, 16.0, 24.0, 16.0)),
         }
+    }
+
+    pub fn alert_with_action(
+        theme: &Theme, message: &str, label: &str,
+        on_click: impl FnMut(&mut Context, &Theme) + Clone + 'static,
+    ) -> Self {
+        let mut bumper = Self::alert(theme, message);
+        bumper.content.children = vec![Box::new(Alert::new(theme, message).with_action(theme, label, on_click))];
+        bumper
     }
 
     pub fn on_click(&mut self) -> Vec<&mut Box<dyn ptsd::utils::Callback>> {

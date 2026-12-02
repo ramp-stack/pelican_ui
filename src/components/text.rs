@@ -342,6 +342,7 @@ impl TextEditor {
     }
 
     pub fn pointer_pressed(&mut self, pos: (f32, f32)) {
+        if self.is_native() {return;}
         self.place_cursor(pos);
         self.scrub = Scrub {
             pressed: true,
@@ -353,7 +354,7 @@ impl TextEditor {
     }
 
     pub fn pointer_moved(&mut self, pos: Option<(f32, f32)>, delta: Option<(f32, f32)>, is_mobile: bool) {
-        if !self.scrub.pressed {return;}
+        if self.is_native() || !self.scrub.pressed {return;}
 
         let step = match (delta, pos) {
             (Some(d), _) => d,
@@ -407,6 +408,7 @@ impl TextEditor {
     }
 
     pub fn place_cursor(&mut self, pos: (f32, f32)) {
+        if self.is_native() {return;}
         self.content.1.0.inner.cursor_click(pos.0, pos.1 + self.scroll);
     }
 
@@ -454,8 +456,13 @@ impl Drawable for TextEditor {
         (height.0.min(line_height), height.1)
     }
     fn layout(&mut self, size: (f32, f32)) -> LayoutTree {
+        if self.is_native() {
+            self.scroll = 0.0;
+            self.scroll_press = None;
+            self.scrub = Scrub::default();
+        }
         let state = (self.focused, self.cursor, self.anchor);
-        if self.focused && self.scroll_press.is_none()
+        if !self.is_native() && self.focused && self.scroll_press.is_none()
             && (self.visible_caret != Some(state) || self.viewport != size)
             && let Some((_, y, _, height)) = self.content.1.0.inner.cursor_rect()
         {
@@ -473,12 +480,28 @@ impl Drawable for TextEditor {
         layout
     }
     fn draw(&self, sized: &LayoutTree, offset: (f32, f32), bound: Rect) -> Vec<Instruction> {
-        self.content.draw(sized, offset, bound)
+        let mut instructions = self.content.draw(sized, offset, bound);
+        let left = bound.0.max(offset.0);
+        let top = bound.1.max(offset.1);
+        let visible = (
+            left, top, (bound.0 + bound.2).min(offset.0 + sized.0.0) - left,
+            (bound.1 + bound.3).min(offset.1 + sized.0.1) - top,
+        );
+        for instruction in &mut instructions {
+            if let Item::Text(text) = &mut instruction.item && text.id == self.id() {
+                text.viewport = Some((
+                    offset.0 - instruction.offset.0, offset.1 - instruction.offset.1,
+                    sized.0.0, sized.0.1,
+                ));
+                instruction.bound = visible;
+            }
+        }
+        instructions
     }
 
     fn event(&mut self, ctx: &mut Context, sized: &LayoutTree, event: Box<dyn DynEvent>) {
         if let Some(scroll) = event.downcast_ref::<InputScroll>() {
-            if !scroll.handled.get() && scroll.mouse.position.is_some()
+            if !self.is_native() && !scroll.handled.get() && scroll.mouse.position.is_some()
                 && self.content_height > self.viewport.1
                 && let MouseState::Scroll(_, mut delta) = scroll.mouse.state
                 && delta.is_finite()
@@ -505,7 +528,7 @@ impl Drawable for TextEditor {
             self.scroll_press = None;
             self.scroll_travel = 0.0;
             self.scroll_dragging = false;
-            if ctx.window.is_mobile && self.content_height > self.viewport.1
+            if !self.is_native() && ctx.window.is_mobile && self.content_height > self.viewport.1
                 && let Some(position) = position
             {
                 self.scroll_press = Some((*id, *position));
@@ -530,13 +553,12 @@ impl Drawable for TextEditor {
                     self.pointer_moved(mouse.position, Some((-x, -y)), ctx.window.is_mobile);
                 }
                 MouseState::Released(MouseButton::Left) => {
-                    if let Some((_, position)) = self.scroll_press.take() {
-                        if !self.scroll_dragging && mouse.position.is_some()
-                            && self.anchor.is_none_or(|anchor| self.cursor == Some(anchor))
-                        {
-                            self.pointer_pressed(position);
-                            ctx.emit(TextInputEvent::Focus {id: self.id()});
-                        }
+                    if let Some((_, position)) = self.scroll_press.take()
+                        && !self.scroll_dragging && mouse.position.is_some()
+                        && self.anchor.is_none_or(|anchor| self.cursor == Some(anchor))
+                    {
+                        self.pointer_pressed(position);
+                        ctx.emit(TextInputEvent::Focus {id: self.id()});
                     }
                     self.pointer_released();
                 }
@@ -578,6 +600,7 @@ impl Drawable for TextEditor {
         let focused = self.focused;
         self.content.event(ctx, sized, event);
         if !focused && self.focused {ctx.emit(TextInputEvent::Focus {id: self.id()});}
+        else if focused && !self.focused {ctx.emit(TextInputEvent::Blur {id: self.id()});}
         if self.value() != value {
             self.notify_change(ctx);
         } else if self.cursor != cursor || self.anchor != anchor || self.focused != focused {

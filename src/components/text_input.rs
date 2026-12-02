@@ -1,4 +1,4 @@
-use prism::events::{DynEvent, OnEvent, on_event, OnChange, on_change, ListenCallback, self as event};
+use prism::events::{DynEvent, OnEvent, on_event, OnChange, on_change, self as event};
 use prism::drawable::text::{Align, Text as BasicText};
 use prism::drawable::{Component, Drawable};
 use prism::Context;
@@ -113,21 +113,21 @@ impl TextInput {
         }
     }
 
-    pub fn id(&self) -> Uuid {_InputContent::from_field(&self.inner).default.inner_ref().id()}
+    pub fn id(&self) -> Uuid {_InputContent::from_field(&self.inner).editor.1.1.id()}
     pub fn value(&self) -> String {
-        _InputContent::from_field(&self.inner).default.inner_ref().value().into_owned()
+        _InputContent::from_field(&self.inner).editor.1.1.value().into_owned()
     }
     pub fn has_focus(&self) -> bool {_InputContent::from_field(&self.inner).is_focused}
     pub fn refresh(&self, ctx: &mut Context) {ctx.emit(TextInputEvent::Refresh {id: self.id()});}
 
     pub fn insert(&mut self, ctx: &mut Context, text: &str) {
-        _InputContent::from_field_mut(&mut self.inner).default.inner().inner().insert(ctx, text);
+        _InputContent::from_field_mut(&mut self.inner).editor.1.1.insert(ctx, text);
     }
     pub fn delete_back(&mut self, ctx: &mut Context) {
-        _InputContent::from_field_mut(&mut self.inner).default.inner().inner().delete_back(ctx);
+        _InputContent::from_field_mut(&mut self.inner).editor.1.1.delete_back(ctx);
     }
     pub fn set_value(&mut self, ctx: &mut Context, value: &str) {
-        _InputContent::from_field_mut(&mut self.inner).default.inner().inner().set_text(ctx, value);
+        _InputContent::from_field_mut(&mut self.inner).editor.1.1.set_text(ctx, value);
     }
 
     /// Optional content inside the field's border, above the text editor.
@@ -173,23 +173,27 @@ impl TextInput {
 impl Deref for TextInput {
     type Target = BasicText;
     fn deref(&self) -> &Self::Target {
-        _InputContent::from_field(&self.inner).default.inner_ref().1.deref()
+        _InputContent::from_field(&self.inner).editor.1.1.deref()
     }
 }
 impl DerefMut for TextInput {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        _InputContent::from_field_mut(&mut self.inner).default.inner().inner().deref_mut()
+        _InputContent::from_field_mut(&mut self.inner).editor.1.1.deref_mut()
     }
 }
 #[on_event]
 impl OnEvent<TextInputEvent> for TextInput {
     fn on(&mut self, ctx: &mut Context, event: TextInputEvent) -> Vec<Box<dyn DynEvent>> {
-        if let TextInputEvent::Focus {id} = &event && *id == self.id()
-        {
-            self.inner.focus(ctx);
-            return vec![];
+        match &event {
+            TextInputEvent::Focus {id} if *id == self.id() => {
+                self.inner.focus(ctx);
+                vec![]
+            }
+            TextInputEvent::Blur {id} if *id == self.id() => {
+                prism::events![ptsd::events::TextInput::Focused(false)]
+            }
+            _ => prism::events![event],
         }
-        prism::events![event]
     }
 }
 
@@ -202,8 +206,7 @@ impl std::fmt::Debug for InputBody {
 #[derive(Component, Clone)]
 struct _InputContent {
     layout: Row,
-    default: Opt<Bin<Stack, TextEditor>>,
-    empty: Opt<Bin<Stack, Text>>,
+    editor: Bin<Stack, (Opt<Text>, TextEditor)>,
     button: Option<SecondaryIconButton>,
     #[skip] on_submit: Option<Box<dyn SubmitFn>>,
     #[skip] is_focused: bool,
@@ -244,7 +247,7 @@ impl _InputContent {
             })
             .unwrap_or((None, None, None));
 
-        let default = TextEditor::new(
+        let editor = TextEditor::new(
             theme, id, value.unwrap_or_default(), TextSize::Md, TextStyle::Primary, Align::Left,
         );
         let empty = Text::new(
@@ -253,25 +256,13 @@ impl _InputContent {
         );
         _InputContent {
             layout: Row::new(0.0, Offset::End, Size::Fit, Padding(16.0, 0.0, trailing, 0.0)),
-            default: Opt::new(
-                Bin(
-                    Stack::new(
-                        Offset::Start, Offset::Start, Size::Fit, Size::Fit,
-                        Padding(0.0, 16.0, 16.0, 16.0),
-                    ),
-                    default,
+            // Empty fields must still receive native focus and selection updates.
+            editor: Bin(
+                Stack::new(
+                    Offset::Start, Offset::Start, Size::Fit, Size::Fit,
+                    Padding(0.0, 16.0, 16.0, 16.0),
                 ),
-                value.is_some_and(|value| !value.is_empty()),
-            ),
-            empty: Opt::new(
-                Bin(
-                    Stack::new(
-                        Offset::Start, Offset::Start, Size::Fit, Size::Fit,
-                        Padding(0.0, 16.0, 16.0, 16.0),
-                    ),
-                    empty,
-                ),
-                value.is_none_or(str::is_empty),
+                (Opt::new(empty, value.is_none_or(str::is_empty)), editor),
             ),
             button,
             on_submit,
@@ -289,16 +280,15 @@ impl _InputContent {
         self.initial = false;
         if let Some(is_valid) = &mut self.is_valid && let Some(button) = &mut self.button
         {
-            let mut value = self.default.inner_ref().value().into_owned();
+            let mut value = self.editor.1.1.value().into_owned();
             button.1.disable(
                 !self.submit_enabled
                     || (!self.additional_value && is_valid.validate(ctx, &mut value)),
             );
         }
-        let empty = self.default.inner_ref().value().is_empty();
-        self.default.display(self.is_focused || !empty);
-        self.empty.display(!self.is_focused && empty);
-        self.default.inner().inner().display_cursor(self.is_focused);
+        let empty = self.editor.1.1.value().is_empty();
+        self.editor.1.0.display(!self.is_focused && empty);
+        self.editor.1.1.display_cursor(self.is_focused);
     }
 }
 #[on_event]
@@ -322,7 +312,7 @@ impl OnEvent<event::KeyboardEvent> for _InputContent {
                 }
             )
         {
-            let id = self.default.inner().inner().id();
+            let id = self.editor.1.1.id();
             ctx.emit(TextInputEvent::Submit { id });
             return vec![];
         }
@@ -332,10 +322,10 @@ impl OnEvent<event::KeyboardEvent> for _InputContent {
 #[on_event]
 impl OnEvent<TextInputEvent> for _InputContent {
     fn on(&mut self, ctx: &mut Context, event: TextInputEvent) -> Vec<Box<dyn DynEvent>> {
-        let id = self.default.inner().inner().id();
+        let id = self.editor.1.1.id();
         match &event {
             TextInputEvent::Set { id: target, value } if *target == id => {
-                self.default.inner().inner().set_text(ctx, value);
+                self.editor.1.1.set_text(ctx, value);
                 return vec![];
             }
             TextInputEvent::Changed { id: source, .. } if *source == id => {
@@ -346,9 +336,9 @@ impl OnEvent<TextInputEvent> for _InputContent {
             TextInputEvent::Submit { id: target } if *target == id => {
                 if !self.submit_enabled {return vec![];}
                 if let Some(on_submit) = &mut self.on_submit {
-                    let mut value = self.default.inner_ref().value().into_owned();
+                    let mut value = self.editor.1.1.value().into_owned();
                     on_submit(ctx, &mut value);
-                    self.default.inner().inner().set_text(ctx, "");
+                    self.editor.1.1.set_text(ctx, "");
                     return vec![];
                 }
             }
@@ -360,18 +350,12 @@ impl OnEvent<TextInputEvent> for _InputContent {
 #[on_event]
 impl OnEvent<ptsd::events::TextInput> for _InputContent {
     fn on(&mut self, ctx: &mut Context, event: ptsd::events::TextInput) -> Vec<Box<dyn DynEvent>> {
-        if let ptsd::events::TextInput::Focused(focused) = event {
+        if let ptsd::events::TextInput::Focused(focused) = event && self.is_focused != focused {
             self.is_focused = focused;
             self.refresh(ctx);
             if ctx.window.is_mobile {ctx.emit(InterfaceEvent::FocusTextInput(focused));}
         }
         prism::events![event]
-    }
-}
-#[on_change(Drawable::changed(self.default.inner().inner()))]
-impl OnChange<ListenCallback> for _InputContent {
-    fn on_change(&mut self, ctx: &mut Context, callback: ListenCallback) {
-        callback(self.default.inner().inner(), ctx);
     }
 }
 #[on_change(async {

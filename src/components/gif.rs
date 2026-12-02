@@ -6,6 +6,7 @@ use prism::hardware::{Player, PlaybackMode};
 use prism::Context;
 use ptsd::layout::{Stack, Offset, Size, Padding};
 pub use ptsd::media::Gif;
+use ptsd::media::MediaProgress;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{Cursor, Read};
@@ -263,6 +264,136 @@ impl OnChange<Frame> for GifPlayer {
     fn on_change(&mut self, _ctx: &mut Context, frame: Frame) {
         if let Some(frame) = frame.video {self.show_frame(frame.image.clone());}
     }
+}
+
+/// Plays the exact source being checked, bounded by the last fully approved
+/// frame. Unchecked frames are never attached to a drawable or rendered.
+#[derive(Debug, Clone, Component)]
+pub struct CheckedMediaPlayer {
+    layout: Stack,
+    background: Rectangle,
+    placeholder: Option<CheckedFrame>,
+    image: Option<CheckedFrame>,
+    #[skip] watch: CheckedMediaWatch,
+    #[skip] player: Option<Player>,
+    #[skip] shown: Option<Arc<media::VideoFrame>>,
+    #[skip] shown_end: Duration,
+    #[skip] radius: f32,
+    #[skip] blurred: Option<Image>,
+    #[skip] looping: bool,
+}
+
+#[derive(Debug, Clone, Component)]
+struct CheckedFrame(crate::components::AspectFit, MaskedImage);
+impl CheckedFrame {
+    fn new(image: Image, radius: f32) -> Self {
+        Self(crate::components::AspectFit::new(image.dimensions), MaskedImage(image, Variant::RoundedRectangle(radius)))
+    }
+}
+
+impl CheckedMediaPlayer {
+    /// Any initial image must already be blurred; it is replaced only by an approved frame.
+    pub fn new(theme: &Theme, progress: &MediaProgress, size: (f32, f32), radius: f32, placeholder: Option<Image>) -> Self {
+        Self {
+            layout: Stack::new(Offset::Center, Offset::Center, Size::Static(size.0), Size::Static(size.1), Padding::default()),
+            background: Rectangle::new(theme.colors().get(ptsd::Background::Secondary), radius, None),
+            placeholder: placeholder.clone().map(|image| CheckedFrame::new(image, radius)),
+            image: None, watch: CheckedMediaWatch {progress: progress.clone(), refresh: Timer::new(Duration::ZERO)}, player: None,
+            shown: None, shown_end: Duration::ZERO, radius, blurred: placeholder, looping: false,
+        }
+    }
+
+    fn update(&mut self, ctx: &mut Context) {
+        let state = self.watch.progress.snapshot();
+        if state.flagged {
+            if let Some(player) = self.player.take() {player.stop();}
+            self.watch.refresh.cancel();
+            self.image = None;
+            self.shown = None;
+            self.placeholder = self.blurred.clone().map(|image| CheckedFrame::new(image, self.radius));
+            return;
+        }
+        if state.failed {
+            if let Some(player) = self.player.take() {player.stop();}
+            self.watch.refresh.cancel();
+            // Keep only the last approved image. A failed check never enables
+            // the rest of the source or starts looping.
+            return;
+        }
+        let Some(source) = state.source else {return;};
+        if state.approved.is_zero() && !state.complete {return;}
+        if self.player.is_none() {
+            // Using only the video track prevents audio in GIFs/stickers even
+            // when their source is an MP4 container with an audio track.
+            let mut native = source.player();
+            native.set_volume(0.0);
+            let Ok(player) = ctx.hardware.player(native) else {
+                self.watch.progress.fail();
+                return;
+            };
+            self.player = Some(player);
+        }
+        let player = self.player.as_ref().unwrap();
+        if state.complete && !self.looping {
+            player.set_mode(PlaybackMode::Loop);
+            self.looping = true;
+        }
+        let frame = player.frame();
+        if let Some(video) = frame.video {
+            let end = video.timestamp.checked_add(video.duration);
+            let valid = !video.corrupted && !video.duration.is_zero() && end.is_some();
+            let approved = valid
+                && end.is_some_and(|end| state.complete || end <= state.approved);
+            if !approved {
+                player.stop();
+                // Rewind to the next frame after the last one actually shown,
+                // so catching up cannot skip ahead to unverified content.
+                player.seek(self.shown_end);
+                if valid && self.shown_end < state.approved {
+                    // The player may have advanced before its first UI poll.
+                    // After rewinding, show the already-approved prefix without
+                    // waiting for the classifier to publish another update.
+                    self.watch.refresh.reset(Duration::from_nanos(1_000_000_000 / 60));
+                } else {self.watch.refresh.cancel();}
+                return;
+            }
+            self.shown_end = end.unwrap();
+            if self.shown.as_ref().is_none_or(|shown| !Arc::ptr_eq(shown, &video)) {
+                self.image = Some(CheckedFrame::new(video.image.clone(), self.radius));
+                self.placeholder = None;
+                self.shown = Some(video);
+            }
+        }
+        if state.complete || frame.position < state.approved {
+            if !player.is_playing() {player.start();}
+            self.watch.refresh.reset(Duration::from_nanos(1_000_000_000 / 60));
+        } else {
+            player.stop();
+            player.seek(self.shown_end);
+            if self.shown_end < state.approved {
+                self.watch.refresh.reset(Duration::from_nanos(1_000_000_000 / 60));
+            } else {self.watch.refresh.cancel();}
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct CheckedMediaWatch {
+    progress: MediaProgress,
+    refresh: Timer,
+}
+impl CheckedMediaWatch {
+    async fn next(&mut self) {
+        let progress = self.progress.next();
+        let refresh = self.refresh.next();
+        futures::pin_mut!(progress, refresh);
+        let _ = futures::future::select(progress, refresh).await;
+    }
+}
+
+#[on_change(self.watch.next())]
+impl OnChange<()> for CheckedMediaPlayer {
+    fn on_change(&mut self, ctx: &mut Context, _: ()) {self.update(ctx);}
 }
 
 // GIF rendering needs the latest image, not every intermediate playback update.

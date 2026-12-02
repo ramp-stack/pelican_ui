@@ -1260,9 +1260,7 @@ checksum = "117240f60069e65410b3ae1bb213295bd828f707b5bec6596a1afc8793ce0cbc"
 
 [[package]]
 name = "dpi"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+version = "0.1.1"
 
 [[package]]
 name = "dyn-clone"
@@ -2710,6 +2708,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "linkify"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f1dfa36d52c581e9ec783a7ce2a5e0143da6237be5811a0b3153fedfdbe9f780"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3869,6 +3876,7 @@ dependencies = [
  "futures",
  "image 0.24.9",
  "include_dir",
+ "linkify",
  "media2",
  "prism2",
  "ptsd2",
@@ -3878,6 +3886,7 @@ dependencies = [
  "unicode-segmentation",
  "ureq",
  "uuid",
+ "webbrowser",
 ]
 
 [[package]]
@@ -4279,8 +4288,6 @@ dependencies = [
 [[package]]
 name = "ramp-winit"
 version = "0.30.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6b3b191f1e8adc40ecef2ff2325afb06c4a71388e8c719daf311de86c5bd11e"
 dependencies = [
  "ahash",
  "android-activity",
@@ -5983,6 +5990,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "webbrowser"
+version = "1.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73e91ccd4698f2647d6137e8eb17a3f1dcfd63810be9029fb2398f507279b95b"
+dependencies = [
+ "jni 0.22.4",
+ "log",
+ "ndk-context",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "url",
+ "web-sys",
+]
+
+[[package]]
 name = "webpki-roots"
 version = "0.26.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6156,8 +6179,6 @@ dependencies = [
 [[package]]
 name = "wgpu_prism"
 version = "8.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "26ef970bc24567dfd2eb895b60f3f50d4f8a9b2f2cb05341ecc02f00e8a24ef7"
 dependencies = [
  "bytemuck",
  "fontdue",
