@@ -22,7 +22,7 @@ required-features = ["demo"]
 media = {package = "media2", version = "0.1.1"}
 uuid = { version = "1.16.0", features = ["v4", "js"] }
 include_dir = "0.7.4"
-bardecoder = "0.5"
+rxing = {version = "0.9.4", default-features = false, features = ["decoders", "qrcode", "encoding_rs"]}
 qrcode = {version = "0.14.1", default-features = false}
 image = "0.24.9"
 ptsd = {package = "ptsd2", version = "0.2.0", git = "https://github.com/ramp-stack/ptsd", rev = "965e94c3094e0e871381b34d9b0ba9976232b10e"}
