@@ -64,7 +64,7 @@ impl OnEvent<FormEvent> for QRCodeScanner {
 }
 impl QRCodeScanner {
     pub fn show(&mut self, image: Image) {
-        // bardecoder needs at least one 5x5 block.
+        // frames smaller than 5x5 cannot hold a code.
         let (width, height) = image.dimensions;
         if width < 5 || height < 5 {return;}
         if self.decoding.is_none() {
@@ -73,17 +73,26 @@ impl QRCodeScanner {
                 let (width, height) = image.dimensions;
                 let pixels = image.as_ref();
                 if width < 5 || height < 5 {return None;}
-                let pixels = ImageBuffer::<Rgba<u8>, _>::from_raw(width, height, pixels).unwrap();
-                let decode = |image: &ImageBuffer<Rgba<u8>, &[u8]>| {
-                    bardecoder::default_decoder().decode(image).into_iter().flatten()
-                        .find(|s| !s.is_empty())
+                let pixels = ImageBuffer::<Rgba<u8>, _>::from_raw(width, height, pixels)?;
+                // Grayscale, at most 1600 wide (Lanczos3), QR codes only.
+                let gray = if width > 1600 {
+                    let scaled = (height as f32 * 1600.0 / width as f32).round().max(1.0) as u32;
+                    image::imageops::grayscale(&image::imageops::resize(
+                        &pixels, 1600, scaled, image::imageops::FilterType::Lanczos3,
+                    ))
+                } else {
+                    image::imageops::grayscale(&pixels)
                 };
-                decode(&pixels).or_else(|| {
-                    let flipped = image::imageops::flip_horizontal(&pixels);
-                    let pixels =
-                        ImageBuffer::from_raw(width, height, flipped.as_raw().as_slice()).unwrap();
-                    decode(&pixels)
-                })
+                let decode = |gray: &image::GrayImage| {
+                    let (gray_width, gray_height) = gray.dimensions();
+                    let mut hints = rxing::DecodeHints {TryHarder: Some(false), ..Default::default()};
+                    rxing::helpers::detect_in_luma_with_hints(
+                        gray.as_raw().clone(), gray_width, gray_height,
+                        Some(rxing::BarcodeFormat::QR_CODE), &mut hints,
+                    ).ok().map(|found| found.getText().to_string()).filter(|s| !s.is_empty())
+                };
+                // Mirrored cameras: retry on the horizontally flipped frame.
+                decode(&gray).or_else(|| decode(&image::imageops::flip_horizontal(&gray)))
             }));
         }
         self.guide.1.display(false);
