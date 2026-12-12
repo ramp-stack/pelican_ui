@@ -1,7 +1,11 @@
-use prism::drawable::{Component, Shape, shape::Variant};
+use prism::Context;
+use prism::drawable::{Component, Drawable, Shape, shape::Variant};
+use prism::events::{on_change, OnChange};
+use ptsd::display::{Bin, Opt};
 use ptsd::layout::{Stack, Size, Offset, Padding};
+use ptsd::Value;
 
-use crate::theme::Color;
+use crate::theme::{Color, Theme};
 
 #[derive(Debug, Component, Clone)]
 pub struct Rectangle(Stack, Shape, Option<Shape>);
@@ -43,4 +47,26 @@ impl Default for Circle {
             Shape {stroke: 0.0, ..Shape::new(Color::white().into(), Variant::Ellipse)},
         )
     }
+}
+
+#[derive(Debug, Component, Clone)]
+pub struct NotificationBadge(
+    Stack, Box<dyn Drawable>, Opt<Bin<Stack, (Circle, Circle)>>, #[skip] Value<bool>,
+);
+impl NotificationBadge {
+    pub fn new(theme: &Theme, content: impl Drawable, mut badge: Value<bool>) -> NotificationBadge {
+        let visible = badge.value();
+        let dot = Bin(Stack::center(), (
+            Circle::new(12.0, theme.colors().get(ptsd::Background::Primary), false),
+            Circle::new(8.0, theme.colors().get(ptsd::Brand), false),
+        ));
+        NotificationBadge(
+            Stack::new(Offset::End, Offset::Start, Size::Fit, Size::Fit, Padding::default()),
+            Box::new(content), Opt::new(dot, visible), badge,
+        )
+    }
+}
+#[on_change(self.3.changed())]
+impl OnChange<bool> for NotificationBadge {
+    fn on_change(&mut self, _: &mut Context, visible: bool) {self.2.display(visible);}
 }

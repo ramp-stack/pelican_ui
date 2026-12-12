@@ -4,9 +4,10 @@ use prism::events::{MouseEvent, WindowEvent, OnEvent, on_event};
 use prism::drawable::{Drawable, Component};
 use prism::drawable::text::Align;
 use ptsd::display::Bin;
+use ptsd::Value;
 use ptsd::layout::{Column, Stack, Row, Padding, Offset, Size};
 use ptsd::interfaces::{Body, Navigator as PTSDNavigator, ShowKeyboard};
-use ptsd::navigation::{NavigationEvent, AppPage};
+use ptsd::navigation::{NavigationChanged, NavigationEvent, AppPage};
 pub use ptsd::content::{Content, ContentInner, ContentChildren, FormEvent, AdjustScrollEvent};
 pub use ptsd::navigation::Pages;
 
@@ -97,8 +98,8 @@ impl OnEvent<WindowEvent> for Interface {
     }
 }
 #[on_event]
-impl OnEvent<NavigationEvent> for Interface {
-    fn on(&mut self, _ctx: &mut Context, event: NavigationEvent) -> Vec<Box<dyn DynEvent>> {
+impl OnEvent<NavigationChanged> for Interface {
+    fn on(&mut self, _ctx: &mut Context, event: NavigationChanged) -> Vec<Box<dyn DynEvent>> {
         if let Some((keyboard, _)) = self.custom_keyboard() {keyboard.reset();}
         prism::events![event]
     }
@@ -174,7 +175,7 @@ impl<D: Drawable + Clone> FullScreenOverlay<D> {
 pub struct Page {
     layout: Column,
     pub header: Header,
-    pub content: Content,
+    pub content: Bin<Stack, Content>,
     pub bumper: Option<Bumper>,
 }
 impl Page {
@@ -182,8 +183,19 @@ impl Page {
         Page {
             layout: Column::prioritized(12.0, Offset::Center, Size::Fill, Padding::default(), None, 2),
             header,
-            content,
+            content: Bin(Stack::new(
+                Offset::Center, Offset::Center,
+                Size::custom(|widths| (widths[0].0.min(375.0), 375.0)), Size::Fill,
+                Padding(24.0, 0.0, 24.0, 0.0),
+            ), content),
             bumper,
+        }
+    }
+
+    pub fn edge_to_edge(header: Header, content: Content, bumper: Option<Bumper>) -> Self {
+        Page {
+            layout: Column::prioritized(0.0, Offset::Center, Size::Fill, Padding::default(), None, 2),
+            header, content: Bin(Stack::fill(), content), bumper,
         }
     }
 }
@@ -208,6 +220,10 @@ pub struct Header {
 }
 impl Header {
     pub fn home(theme: &Theme, title: &str, icon: Option<(Icons, Box<dyn Callback>)>) -> Self {
+        Header::home_with_badge(theme, title, icon, false.into())
+    }
+
+    pub fn home_with_badge(theme: &Theme, title: &str, icon: Option<(Icons, Box<dyn Callback>)>, badge: Value<bool>) -> Header {
         let text =
             Text::new(theme, title, TextSize::H3, TextStyle::Heading, Align::Center, None);
 
@@ -219,11 +235,15 @@ impl Header {
             layout: Row::new(0.0, Offset::Center, height, Padding::default()),
             left: HeaderIcon::new(theme, None, Padding(24.0, 16.0, 16.0, 16.0)),
             center: Box::new(text),
-            right: HeaderIcon::new(theme, right, Padding(16.0, 16.0, 24.0, 16.0)),
+            right: HeaderIcon::with_badge(theme, right, Padding(16.0, 16.0, 24.0, 16.0), badge),
         }
     }
 
     pub fn home_leading(theme: &Theme, title: &str, icon: Option<(Icons, Box<dyn Callback>)>) -> Self {
+        Header::home_leading_with_badge(theme, title, icon, false.into())
+    }
+
+    pub fn home_leading_with_badge(theme: &Theme, title: &str, icon: Option<(Icons, Box<dyn Callback>)>, badge: Value<bool>) -> Header {
         let text =
             Text::new(theme, title, TextSize::H3, TextStyle::Heading, Align::Center, None);
 
@@ -233,13 +253,17 @@ impl Header {
             Size::custom(|heights| (heights[1].0.max(48.0) + 32.0, heights[1].1.max(48.0) + 32.0));
         Header {
             layout: Row::new(0.0, Offset::Center, height, Padding::default()),
-            left: HeaderIcon::new(theme, left, Padding(24.0, 16.0, 16.0, 16.0)),
+            left: HeaderIcon::with_badge(theme, left, Padding(24.0, 16.0, 16.0, 16.0), badge),
             center: Box::new(text),
             right: HeaderIcon::new(theme, None, Padding(16.0, 16.0, 24.0, 16.0)),
         }
     }
 
     pub fn stack(theme: &Theme, title: &str, icon: Option<(Icons, Box<dyn Callback>)>) -> Self {
+        Header::stack_with_badge(theme, title, icon, false.into())
+    }
+
+    pub fn stack_with_badge(theme: &Theme, title: &str, icon: Option<(Icons, Box<dyn Callback>)>, badge: Value<bool>) -> Header {
         let closure = |ctx: &mut Context, _: &Theme| ctx.emit(NavigationEvent::Pop);
         let text =
             Text::new(theme, title, TextSize::H4, TextStyle::Heading, Align::Center, None);
@@ -252,7 +276,7 @@ impl Header {
             layout: Row::new(0.0, Offset::Center, height, Padding::default()),
             left: HeaderIcon::new(theme, left, Padding(24.0, 16.0, 16.0, 16.0)),
             center: Box::new(text),
-            right: HeaderIcon::new(theme, right, Padding(16.0, 16.0, 24.0, 16.0)),
+            right: HeaderIcon::with_badge(theme, right, Padding(16.0, 16.0, 24.0, 16.0), badge),
         }
     }
 
@@ -361,13 +385,18 @@ pub struct HeaderIcon {
 }
 impl HeaderIcon {
     pub fn new(theme: &Theme, icon: Option<(Icons, Box<dyn Callback>)>, padding: Padding) -> Self {
+        HeaderIcon::with_badge(theme, icon, padding, false.into())
+    }
+
+    pub fn with_badge(theme: &Theme, icon: Option<(Icons, Box<dyn Callback>)>, padding: Padding, badge: Value<bool>) -> HeaderIcon {
         let layout = Stack::new(
             Offset::Center, Offset::Center, Size::Static(48.0), Size::custom(|_| (48.0, f32::MAX)),
             padding,
         );
-        let icon =
-            icon.map(|(icon, action)| GhostIconButton::new(theme, icon, layout.clone(), action));
-        Self { layout: if icon.is_some() { Stack::default() } else { layout }, icon }
+        let icon = icon.map(|(icon, action)| {
+            GhostIconButton::with_badge(theme, icon, layout.clone(), action, badge)
+        });
+        HeaderIcon { layout: if icon.is_some() { Stack::default() } else { layout }, icon }
     }
 }
 
@@ -378,7 +407,10 @@ pub struct Bumper {
     content: BumperContent,
 }
 impl Bumper {
-    pub fn home(theme: &Theme, first: Option<(String, Box<dyn Callback>)>, second: Option<(String, Box<dyn Callback>)>) -> Self {
+    pub fn home(
+        theme: &Theme, first: Option<(String, Box<dyn Callback>)>,
+        second: Option<(String, Box<dyn Callback>)>, disabled: bool,
+    ) -> Self {
         let actions: Vec<_> = [first, second].into_iter().flatten().collect();
         let count = actions.len();
         let content = actions.into_iter().enumerate()
@@ -396,7 +428,7 @@ impl Bumper {
                             if index + 1 == count {24.0} else {8.0}, 16.0,
                         ),
                     ),
-                    action,
+                    action, disabled,
                 )) as Box<dyn Drawable>
             })
             .collect();
@@ -416,7 +448,7 @@ impl Bumper {
     pub fn stack(
         theme: &Theme, label: Option<&str>,
         on_click: impl FnMut(&mut Context, &Theme) + Clone + 'static,
-        secondary: Option<(String, Box<dyn Callback>)>,
+        secondary: Option<(String, Box<dyn Callback>)>, disabled: bool,
     ) -> Self {
         let count = if secondary.is_some() { 2 } else { 1 };
         let mut content = vec![Box::new(PrimaryButton::new(
@@ -429,7 +461,7 @@ impl Bumper {
                 Size::Fit,
                 Padding(24.0, 16.0, if count == 1 { 24.0 } else { 8.0 }, 16.0),
             ),
-            on_click,
+            on_click, disabled,
         )) as Box<dyn Drawable>];
         if let Some((label, action)) = secondary {
             content.push(Box::new(SecondaryButton::large(
@@ -502,7 +534,7 @@ impl Bumper {
         self.content.children.first_mut().and_then(|child| child.downcast_mut::<MessageBar>())
     }
 
-    pub fn alert(theme: &Theme, message: &str) -> Self {
+    pub fn alert(theme: &Theme, message: &str, action: Option<crate::components::button::ActionData>) -> Self {
         let background = Bin(
             Stack::new(
                 Offset::Center, Offset::Center, Size::Fill, Size::Fill,
@@ -513,21 +545,12 @@ impl Bumper {
         let width = Size::custom(|widths| (widths[0].0.min(423.0), 423.0));
         let height = Size::custom(|heights| heights[1]);
         let layout = Stack::new(Offset::Center, Offset::Start, width, height, Padding::default());
-        let alert = Alert::new(theme, message);
+        let alert = Alert::new(theme, message, action);
         Bumper {
             layout,
             background,
             content: BumperContent::new(vec![Box::new(alert)], Padding(24.0, 16.0, 24.0, 16.0)),
         }
-    }
-
-    pub fn alert_with_action(
-        theme: &Theme, message: &str, label: &str,
-        on_click: impl FnMut(&mut Context, &Theme) + Clone + 'static,
-    ) -> Self {
-        let mut bumper = Self::alert(theme, message);
-        bumper.content.children = vec![Box::new(Alert::new(theme, message).with_action(theme, label, on_click))];
-        bumper
     }
 
     pub fn on_click(&mut self) -> Vec<&mut Box<dyn ptsd::utils::Callback>> {
@@ -568,7 +591,7 @@ impl Bumper {
                             if index + 1 == count {24.0} else {8.0}, 16.0,
                         ),
                     ),
-                    action,
+                    action, false,
                 )) as Box<dyn Drawable>
             })
             .collect();

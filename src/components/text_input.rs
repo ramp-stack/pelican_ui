@@ -113,6 +113,19 @@ impl TextInput {
         }
     }
 
+    pub fn retain_editing(&mut self, old: &Self) {
+        let content = _InputContent::from_field(&self.inner);
+        let on_submit = content.on_submit.clone();
+        let valid = content.is_valid.clone();
+        let placeholder = content.editor.1.0.clone();
+        self.inner = old.inner.clone();
+        let content = _InputContent::from_field_mut(&mut self.inner);
+        content.on_submit = on_submit;
+        content.is_valid = valid;
+        content.editor.1.0 = placeholder;
+        self.error(old.error.clone().map_or(Ok(()), Err));
+    }
+
     pub fn id(&self) -> Uuid {_InputContent::from_field(&self.inner).editor.1.1.id()}
     pub fn value(&self) -> String {
         _InputContent::from_field(&self.inner).editor.1.1.value().into_owned()

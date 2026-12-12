@@ -453,10 +453,9 @@ impl _TextMessage {
                     .fit();
                     _TextMessage::Emoji { layout: Stack::center(), text }
                 } else {
-                    let text = Text::new(
-                        theme, message, TextSize::Md, TextStyle::Primary, Align::Left, None,
-                    )
-                    .fit().links();
+                    let text = Text::linked(
+                        theme, message, TextSize::Md, TextStyle::Primary, Align::Left, None, true,
+                    );
                     let background = match style {
                         Room::Group(Direction::Sent) | Room::Direct(Direction::Sent) => {
                             Some(theme.colors().get(colors::Brand))

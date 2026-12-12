@@ -31,6 +31,17 @@ Applications built with Pelican UI are typically composed of pages structured us
 
 Within these sections, developers use the predefined components provided by the crate. Pelican UI also includes built-in mechanisms for navigating between pages.
 
+Navigation and header action badges share `NotificationBadge`, which uses a live
+`Value<bool>` to show an 8-point dot with a 12-point background ring. Header constructors
+`home_with_badge`, `stack_with_badge`, and `home_leading_with_badge` place it over the
+action's button face while retaining the full padded hit area. Badge updates do not
+rebuild the page or its form fields; ordinary header constructors default to no badge.
+
+`TypingPanel::new(theme, names)` owns typing-indicator layout and observes a
+`Value<Vec<Option<String>>>`. Each entry draws an animated `TypingIndicator`; `Some(name)`
+adds a label and `None` draws only the bubble. Applications supply the changing value
+and own activity tracking, expiry, and filtering. These widgets do not depend on CHK.
+
 This opinionated approach allows applications to maintain a consistent design and behavior while reducing the complexity of UI composition.
 
 `interface::general::FullScreen` is the shared edge-to-edge page. Its content fills the
@@ -124,6 +135,17 @@ its pixels; editing a clone copies the buffer on the first mutation. Playback us
 `ctx.hardware.player(media.player())`; the QR scanner consumes camera frames directly. GIF and video
 downloads retain shared owned bytes for lazy decoding. Video attachments preserve both tracks, reuse compatible MP4 source settings, and
 use an 8 Mbps MPEG-4 video target when conversion is needed.
+
+QR codes must display the application's configured icon in their center. Keep that icon
+when improving scanning reliability; validate the complete branded code, including the
+icon and its white margin. The icon supports both SVG and raster brand assets.
+Keep the outer white border at 8px; do not add a second border inside the generated image.
+The scanner preview fills a 300px square using the renderer's centered crop. Decode the
+original camera frame while keeping the preview square for both portrait and landscape input.
+Scanning first uses the decoder's usual local contrast threshold, then retries with a
+larger neighborhood for softer webcam images. Each prepared image is checked normally
+and mirrored, without repeating grayscale conversion for the mirrored pass. Detection
+stops at the first successfully decoded, nonempty value; QR validation is unchanged.
 
 ## Scope
 

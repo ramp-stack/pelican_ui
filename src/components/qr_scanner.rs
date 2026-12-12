@@ -9,7 +9,7 @@ use prism::drawable::Component;
 use ptsd::layout::{Column, Padding, Size, Offset, Stack};
 use ptsd::theme::TextSize;
 use uuid::Uuid;
-use image::{ImageBuffer, Rgba};
+use image::{GrayImage, ImageBuffer, Rgba};
 
 use crate::Task;
 use crate::theme::{Theme, Icons, Color};
@@ -33,14 +33,14 @@ pub struct QRCodeScanner {
     #[skip] initial: Timer,
 }
 impl QRCodeScanner {
-    pub fn new(theme: &Theme, on_find: Box<dyn QrCodeFound>) -> Self {
+    pub fn new(theme: &Theme, preset: Option<String>, on_find: Box<dyn QrCodeFound>) -> Self {
         QRCodeScanner {
             layout: Stack::center(),
             preview: None,
             guide: QRGuide::new(theme),
             decoding: None,
-            found: None,
-            last: None,
+            found: preset.clone(),
+            last: preset,
             on_find,
             camera: None,
             form: None,
@@ -64,25 +64,22 @@ impl OnEvent<FormEvent> for QRCodeScanner {
 }
 impl QRCodeScanner {
     pub fn show(&mut self, image: Image) {
-        // bardecoder needs at least one 5x5 block.
-        let (width, height) = image.dimensions;
-        if width < 5 || height < 5 {return;}
         if self.decoding.is_none() {
             let image = image.clone();
             self.decoding = Some(Task::spawn(move || {
                 let (width, height) = image.dimensions;
-                let pixels = image.as_ref();
                 if width < 5 || height < 5 {return None;}
-                let pixels = ImageBuffer::<Rgba<u8>, _>::from_raw(width, height, pixels).unwrap();
-                let decode = |image: &ImageBuffer<Rgba<u8>, &[u8]>| {
-                    bardecoder::default_decoder().decode(image).into_iter().flatten()
-                        .find(|s| !s.is_empty())
+                let pixels = ImageBuffer::<Rgba<u8>, _>::from_raw(width, height, image.as_ref())?;
+                let gray = if width > 1600 {
+                    image::imageops::grayscale(&image::imageops::resize(
+                        &pixels, 1600, (height as f32 * 1600.0 / width as f32).round().max(1.0) as u32,
+                        image::imageops::FilterType::Lanczos3,
+                    ))
+                } else {
+                    image::imageops::grayscale(&pixels)
                 };
-                decode(&pixels).or_else(|| {
-                    let flipped = image::imageops::flip_horizontal(&pixels);
-                    let pixels =
-                        ImageBuffer::from_raw(width, height, flipped.as_raw().as_slice()).unwrap();
-                    decode(&pixels)
+                QRCodeScanner::decode(&gray).or_else(|| {
+                    QRCodeScanner::decode(&image::imageops::flip_horizontal(&gray))
                 })
             }));
         }
@@ -102,6 +99,14 @@ impl QRCodeScanner {
         self.guide.1.display(true);
         self.guide.3.inner().2.spans[0].text = error;
         self.guide.3.display(true);
+    }
+
+    pub fn decode(image: &GrayImage) -> Option<String> {
+        rxing::helpers::detect_in_luma_with_hints(
+            image.as_raw().clone(), image.width(), image.height(),
+            Some(rxing::BarcodeFormat::QR_CODE),
+            &mut rxing::DecodeHints {TryHarder: Some(false), ..Default::default()},
+        ).ok().map(|found| found.getText().to_string()).filter(|code| !code.is_empty())
     }
 }
 #[on_change(self.initial.next())]
@@ -134,16 +139,15 @@ impl OnChange<Option<VideoFrame>> for QRCodeScanner {
 }
 #[on_change(async {
     let Some(task) = &mut self.decoding else {return std::future::pending().await};
-    match task.next().await {Some(result) => result, None => std::future::pending().await}
+    task.next().await.flatten()
 })]
 impl OnChange<Option<String>> for QRCodeScanner {
     fn on_change(&mut self, ctx: &mut Context, found: Option<String>) {
         self.decoding = None;
-        self.found = found;
+        if let Some(found) = found {self.found = Some(found);}
         if let Some(code) = self.found.clone() && self.last.as_ref() != Some(&code)
         {
             self.last = Some(code.clone());
-            self.preview = None;
             self.camera = None;
             if let Some(form) = self.form {ctx.emit(FormEvent::Refresh(form));}
             (self.on_find)(ctx, code);

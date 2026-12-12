@@ -276,11 +276,14 @@ impl Shell {
                 Box::new(DataItem::table(
                     theme,
                     "Project overview",
-                    vec![
-                        ("Components".into(), "Reusable".into()),
-                        ("Input".into(), "Mouse + keyboard".into()),
-                        ("Rendering".into(), "Prism".into()),
-                    ],
+                    ptsd::content::ContentChildren::new(vec![
+                        ("Components", "Reusable"),
+                        ("Input", "Mouse + keyboard"),
+                        ("Rendering", "Prism"),
+                    ].into_iter().map(|(name, value): (&str, &str)| {
+                        Box::new(pelican_ui::components::Tabular::new(theme, name, value))
+                            as Box<dyn Drawable>
+                    }).collect()),
                     None,
                 )),
             ],
@@ -312,7 +315,7 @@ impl Shell {
                     Some("Click to position the cursor; type or backspace to edit."),
                     None,
                 )),
-                Box::new(Alert::new(theme, "This demo keeps your input in memory.")),
+                Box::new(Alert::new(theme, "This demo keeps your input in memory.", None)),
             ],
         );
         let pages = Enum::new(
@@ -351,6 +354,7 @@ impl Controls {
                     "Create something",
                     Stack::default(),
                     |ctx, _| ctx.emit(Action::Button("Create")),
+                    false,
                 )),
                 Box::new(SecondaryButton::large(
                     theme,
@@ -407,7 +411,7 @@ impl Controls {
         );
         Self(
             Column::start(20.0), buttons, choices,
-            Opt::new(Alert::new(theme, "Hidden content keeps its state with PTSD's Opt."), false),
+            Opt::new(Alert::new(theme, "Hidden content keeps its state with PTSD's Opt.", None), false),
         )
     }
 }
@@ -436,6 +440,7 @@ impl MediaDemo {
                     "Choose a video",
                     Stack::default(),
                     |ctx, _| ctx.emit(Action::PickVideo),
+                    false,
                 ))],
             ),
             picture: Bin(

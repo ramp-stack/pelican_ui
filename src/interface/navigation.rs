@@ -1,16 +1,14 @@
 use prism::Context;
 use prism::drawable::{Area, Component, Drawable, Layout};
 use prism::drawable::text::Align;
-use prism::drawable::Svg;
-use prism::events::{on_change, OnChange};
-use ptsd::display::{Bin, Opt};
+use ptsd::display::Bin;
 use ptsd::layout::{Row, Column, Size, Padding, Offset, Stack};
 use ptsd::interactions;
-use ptsd::number::Number;
+use ptsd::Value;
 pub use ptsd::navigation::{NavigationEvent, AppPage, Flow, FlowContainer};
 
 use crate::theme::{self, Theme, Color, Variant, Icons};
-use crate::components::{Icon, AspectRatioImage, Rectangle, Circle};
+use crate::components::{Icon, AspectRatioImage, Rectangle, Circle, NotificationBadge};
 use crate::components::text::{TextStyle, Text};
 use crate::components::avatar::{Avatar, AvatarValue, AvatarSize};
 use crate::components::button::{Button, ButtonStyle, ButtonSize, ButtonWidth, IconButton};
@@ -21,14 +19,14 @@ pub struct RootInfo {
     pub label: String,
     pub avatar: Option<AvatarValue>,
     pub page: Option<Box<dyn AppPage>>,
-    pub badge: Number,
+    pub badge: Value<bool>,
 }
 impl RootInfo {
-    pub fn icon(icon: Icons, label: &str, page: Box<dyn AppPage>, badge: impl Into<Number>) -> Self {
+    pub fn icon(icon: Icons, label: &str, page: Box<dyn AppPage>, badge: impl Into<Value<bool>>) -> Self {
         RootInfo { icon, label: label.to_string(), avatar: None, page: Some(page), badge: badge.into() }
     }
 
-    pub fn avatar(avatar: impl Into<AvatarValue>, label: &str, page: Box<dyn AppPage>, badge: impl Into<Number>) -> Self {
+    pub fn avatar(avatar: impl Into<AvatarValue>, label: &str, page: Box<dyn AppPage>, badge: impl Into<Value<bool>>) -> Self {
         RootInfo {
             icon: Icons::Profile,
             label: label.to_string(),
@@ -57,7 +55,7 @@ impl NavigatorSelectable {
                     theme, info.icon, Some(colors.label), ButtonSize::Large.icon(),
                 )),
             };
-            let face = NavigatorFace::new(theme, content, info.badge.clone());
+            let face = NotificationBadge::new(theme, content, info.badge.clone());
             Bin(
                 layout.clone(),
                 Button::new(
@@ -106,7 +104,7 @@ impl NavigatorSelectable {
 
     pub fn mobile_root(theme: &Theme, info: RootInfo, layout: Stack, is_selected: bool, group_id: uuid::Uuid) -> Self {
         let colors = theme::ButtonColorSet::new(theme.colors(), Variant::Ghost);
-        let [default, selected] = [colors.disabled, colors.default].map(|colors| {
+        let [default, selected] = [(colors.disabled, false), (colors.default, true)].map(|(colors, active)| {
             let content: Box<dyn Drawable> = match &info.avatar {
                 Some(avatar) => Box::new(Bin(
                     Stack::new(
@@ -115,6 +113,7 @@ impl NavigatorSelectable {
                     ),
                     (
                         Rectangle::new(colors.background, 8.0, Some((1.0, colors.outline))),
+                        active.then(|| Circle::new(36.0, Color::white(), true)),
                         Avatar::new(theme, avatar.clone(), None, AvatarSize::Sm, None),
                     ),
                 )),
@@ -123,7 +122,7 @@ impl NavigatorSelectable {
                     colors.outline, colors.label,
                 )),
             };
-            Bin(layout.clone(), NavigatorFace::new(theme, content, info.badge.clone()))
+            Bin(layout.clone(), NotificationBadge::new(theme, content, info.badge.clone()))
         });
 
         let root = info.label;
@@ -141,7 +140,7 @@ impl NavigatorSelectable {
 pub enum Navigator {
     Desktop {
         layout: Column,
-        brandmark: AspectRatioImage<Svg>,
+        brandmark: AspectRatioImage<Box<dyn Drawable>>,
         top: ButtonColumn,
         spacer: Option<Bin<Stack, Rectangle>>,
         bottom: Option<ButtonColumn>,
@@ -155,7 +154,7 @@ pub enum Navigator {
 
     Web {
         layout: Row,
-        brandmark: AspectRatioImage<Svg>,
+        brandmark: AspectRatioImage<Box<dyn Drawable>>,
         spacer: Bin<Stack, Rectangle>,
         content: ButtonRow,
     },
@@ -200,12 +199,12 @@ impl Navigator {
             Bin(spacer, Rectangle::new(Color::transparent(), 0.0, None))
         });
 
-        let wordmark = theme.brand().wordmark.clone();
-        let width = Size::custom(move |widths: Vec<(f32, f32)>| (widths[1].0, 232.0));
+        let wordmark = AspectRatioImage::asset(theme.brand(), &theme.brand().wordmark, theme.brand().wordmark_width);
+        let width = Size::custom(move |widths: Vec<(f32, f32)>| (widths[0].0.max(widths[1].0), 232.0));
 
         Navigator::Desktop {
             layout: Column::new(32.0, Offset::Center, width, Padding(0.0, 32.0, 0.0, 32.0), None),
-            brandmark: AspectRatioImage::svg(wordmark, 100.0),
+            brandmark: wordmark,
             top: ButtonColumn::new(top_col),
             spacer,
             bottom: (!bot_col.is_empty()).then_some(ButtonColumn::new(bot_col)),
@@ -259,14 +258,14 @@ impl Navigator {
             buttons.push(NavigatorSelectable::desktop_root(theme, info, layout, index == 0, group_id));
         }
 
-        let wordmark = theme.brand().wordmark.clone();
+        let wordmark = AspectRatioImage::asset(theme.brand(), &theme.brand().wordmark, 150.0);
 
         let bin_layout = Stack::new(
             Offset::Center, Offset::Center, Size::Fill, Size::Static(5.0), Padding::default(),
         );
         Navigator::Web {
             layout: Row::new(32.0, Offset::Center, Size::Fit, Padding(48.0, 0.0, 48.0, 0.0)),
-            brandmark: AspectRatioImage::svg(wordmark, 150.0),
+            brandmark: wordmark,
             spacer: Bin(bin_layout, Rectangle::new(Color::transparent(), 0.0, None)),
             content: ButtonRow::new(buttons),
         }
@@ -345,24 +344,3 @@ impl Layout for MobileTabLayout {
     }
 }
 
-#[derive(Debug, Component, Clone)]
-struct NavigatorFace(
-    Stack, Box<dyn Drawable>, Opt<Bin<Stack, (Circle, Circle)>>, #[skip] Number,
-);
-impl NavigatorFace {
-    pub fn new(theme: &Theme, content: impl Drawable, mut badge: Number) -> Self {
-        let visible = badge.value() > 0.0;
-        let dot = Bin(Stack::center(), (
-            Circle::new(12.0, theme.colors().get(ptsd::Background::Primary), false),
-            Circle::new(8.0, theme.colors().get(ptsd::Brand), false),
-        ));
-        NavigatorFace(
-            Stack::new(Offset::End, Offset::Start, Size::Fit, Size::Fit, Padding::default()),
-            Box::new(content), Opt::new(dot, visible), badge,
-        )
-    }
-}
-#[on_change(self.3.changed())]
-impl OnChange<f64> for NavigatorFace {
-    fn on_change(&mut self, _: &mut Context, count: f64) {self.2.display(count > 0.0);}
-}

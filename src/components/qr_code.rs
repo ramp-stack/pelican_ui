@@ -16,7 +16,7 @@ pub struct QRCode(
     Stack,
     Rectangle,
     Bin<Stack, Box<dyn Drawable>>,
-    Option<AspectRatioImage<Svg>>,
+    Option<AspectRatioImage<Box<dyn Drawable>>>,
     #[skip] Option<String>,
     #[skip] Svg,
 );
@@ -41,7 +41,6 @@ impl QRCode {
         let app_icon = theme.brand().app_icon.clone();
         let dummy_qr_code = theme.brand().qr_code.clone();
         let qr_size = 300.0;
-        let logo_size = 64.0;
         let layout = Stack::new(
             Offset::Center, Offset::Center, Size::Static(qr_size - 16.0),
             Size::Static(qr_size - 16.0), Padding::default(),
@@ -53,7 +52,7 @@ impl QRCode {
             ),
             Rectangle::new(Color::white(), 8.0, None),
             Bin(layout, Box::new(MaskedImage(dummy_qr_code, Variant::RoundedRectangle(8.0)))),
-            Some(AspectRatioImage::svg(app_icon, logo_size)),
+            Some(AspectRatioImage::asset(theme.brand(), &app_icon, 64.0)),
             Some(data.to_string()),
             theme.brand().error.clone(),
         )
@@ -63,7 +62,6 @@ impl QRCode {
         let app_icon = theme.brand().app_icon.clone();
         let dummy_qr_code = theme.brand().qr_code.clone();
         let qr_size = 300.0;
-        let logo_size = 64.0;
         let layout = Stack::new(
             Offset::Center, Offset::Center, Size::Static(qr_size - 16.0),
             Size::Static(qr_size - 16.0), Padding::default(),
@@ -75,7 +73,7 @@ impl QRCode {
             ),
             Rectangle::new(Color::white(), 8.0, None),
             Bin(layout, Box::new(MaskedImage(dummy_qr_code, Variant::RoundedRectangle(8.0)))),
-            Some(AspectRatioImage::svg(app_icon, logo_size)),
+            Some(AspectRatioImage::asset(theme.brand(), &app_icon, 64.0)),
             Some("https://ramp.com/design_systems/pelican_ui".to_string()),
             theme.brand().error.clone(),
         )
@@ -84,17 +82,15 @@ impl QRCode {
     pub fn generate(data: &str) -> Option<Image> {
         let scale: usize = 60;
         let fg = [0u8, 0, 0];
-        let bg = [255u8, 255, 255];
 
         let code = QrCode::with_error_correction_level(data, EcLevel::H).ok()?;
 
         let module_count = code.width();
         let img_size = module_count * scale;
-
-        let logo_size_px = img_size as f32 / 3.8;
-        let logo_modules = (logo_size_px / scale as f32).ceil() as usize | 1;
-        let logo_start = (module_count - logo_modules) / 2;
-        let logo_end = logo_start + logo_modules;
+        // Reserve whole cells for the 64px app icon and its 4px margin in the 284px image.
+        let logo_size = (module_count * 72).div_ceil(284);
+        let logo_start = (module_count - logo_size) / 2;
+        let logo_end = module_count - logo_start;
 
         let mut buf = vec![255u8; img_size * img_size * 3];
 
@@ -115,31 +111,23 @@ impl QRCode {
             dot_rows.push(row);
         }
 
-        let mut skip = vec![false; module_count * module_count];
-        let finder = 7;
-
-        for y in 0..module_count {
-            for x in 0..module_count {
-                let in_finder = !(x >= finder || y >= finder && y < module_count - finder)
-                    || (x >= module_count - finder && y < finder);
-
-                let in_logo = x >= logo_start && x < logo_end && y >= logo_start && y < logo_end;
-
-                skip[y * module_count + x] = in_finder || in_logo;
-            }
-        }
-
         for y in 0..module_count {
             let py = y * scale;
             for x in 0..module_count {
-                if skip[y * module_count + x] || code[(x, y)] != qrcode::Color::Dark {continue;}
+                if (logo_start..logo_end).contains(&x) && (logo_start..logo_end).contains(&y) {
+                    continue;
+                }
+                if code[(x, y)] != qrcode::Color::Dark {continue;}
                 let px = x * scale;
-                QRCode::blit_dot(&mut buf, img_size, px, py, &dot_rows);
+                if code.is_functional(x, y) {
+                    for dy in 0..scale {
+                        let start = ((py + dy) * img_size + px) * 3;
+                        for pixel in buf[start..start + scale * 3].as_chunks_mut::<3>().0 {
+                            *pixel = fg;
+                        }
+                    }
+                } else {QRCode::blit_dot(&mut buf, img_size, px, py, &dot_rows);}
             }
-        }
-
-        for &(fx, fy) in &[(0, 0), (0, module_count - 7), (module_count - 7, 0)] {
-            QRCode::draw_finder(&mut buf, img_size, fx * scale, fy * scale, scale, fg, bg);
         }
 
         let pixels = buf.as_chunks::<3>().0.iter()
@@ -156,41 +144,6 @@ impl QRCode {
                 buf[i] = rgb[0];
                 buf[i + 1] = rgb[1];
                 buf[i + 2] = rgb[2];
-            }
-        }
-    }
-
-    pub fn draw_finder(buf: &mut [u8], img_size: usize, x: usize, y: usize, scale: usize, fg: [u8; 3], bg: [u8; 3]) {
-        QRCode::fill_rounded_rect(buf, img_size, x, y, 7 * scale, scale, fg);
-        QRCode::fill_rounded_rect(buf, img_size, x + scale, y + scale, 5 * scale, scale / 2, bg);
-        QRCode::fill_rounded_rect(
-            buf, img_size, x + 2 * scale, y + 2 * scale, 3 * scale, scale / 2, fg,
-        );
-    }
-
-    pub fn fill_rounded_rect(buf: &mut [u8], img_size: usize, x: usize, y: usize, size: usize, radius: usize, color: [u8; 3]) {
-        let r = radius.min(size / 2) as isize;
-        let x0 = x as isize;
-        let y0 = y as isize;
-        let x1 = (x + size) as isize;
-        let y1 = (y + size) as isize;
-
-        for py in y0..y1 {
-            for px in x0..x1 {
-                let dx = if px < x0 + r {
-                    x0 + r - px
-                } else if px >= x1 - r {px - (x1 - r - 1)} else {0};
-
-                let dy = if py < y0 + r {
-                    y0 + r - py
-                } else if py >= y1 - r {py - (y1 - r - 1)} else {0};
-
-                if dx == 0 || dy == 0 || dx * dx + dy * dy <= r * r {
-                    let i = ((py as usize) * img_size + (px as usize)) * 3;
-                    buf[i] = color[0];
-                    buf[i + 1] = color[1];
-                    buf[i + 2] = color[2];
-                }
             }
         }
     }

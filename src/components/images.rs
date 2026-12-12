@@ -1,10 +1,15 @@
 use prism::drawable::{Area, Component, Drawable, Layout, LayoutTree, Rect, Instruction, Item};
 use prism::drawable::shape::Variant;
 use prism::drawable::Svg;
+use prism::events::{DynEvent, MouseButton, MouseEvent, MouseState, WindowEvent};
 use media::Image;
+use ptsd::events::Press;
 use ptsd::layout::{Stack, Offset, Size, Padding};
+use uuid::Uuid;
 
-use crate::theme::{Theme, Color, Icons};
+use crate::Context;
+use crate::components::Photo;
+use crate::theme::{BrandResources, Theme, Color, Icons};
 
 #[derive(Component, Clone, Debug)]
 pub enum Icon {
@@ -29,6 +34,27 @@ impl Icon {
 
 #[derive(Component, Clone, Debug)]
 pub struct AspectRatioImage<D: Drawable + Clone = Image>(Stack, D);
+impl AspectRatioImage<Box<dyn Drawable>> {
+    pub fn asset(resources: &BrandResources, path: &str, width: f32) -> Self {
+        let (name, extension) = path.rsplit_once('.').unwrap();
+        let (image, dimensions): (Box<dyn Drawable>, _) = if extension == "svg" {
+            let image = resources.svgs.get(name).unwrap().clone();
+            let dimensions = image.dimensions();
+            (Box::new(image), dimensions)
+        } else {
+            let image = resources.images.get(name).unwrap().clone();
+            let dimensions = (image.dimensions.0 as f32, image.dimensions.1 as f32);
+            (Box::new(image), dimensions)
+        };
+        AspectRatioImage(
+            Stack::new(
+                Offset::Center, Offset::Center, Size::Static(width),
+                Size::Static(width * dimensions.1 / dimensions.0), Padding::default(),
+            ),
+            image,
+        )
+    }
+}
 impl AspectRatioImage<Image> {
     pub fn new(image: Image, width: f32) -> Self {
         let dimensions = image.dimensions;
@@ -71,6 +97,179 @@ impl<D: Drawable + Clone> Drawable for MaskedImage<D> {
             }
         }
         instructions
+    }
+}
+
+/// A fitted photo viewport with bounded zoom and drag; camera previews keep a centered crop.
+#[derive(Debug)]
+pub struct FittedPhoto {
+    image: Option<Image>,
+    centered: bool,
+    enabled: bool,
+    scale: f32,
+    offset: (f32, f32),
+    drag: Option<(f32, f32)>,
+    press: Option<Uuid>,
+    // Keep the starting photo-space anchor and unclamped scale until the pinch ends.
+    pinch: Option<((f32, f32), f64)>,
+}
+impl Clone for FittedPhoto {
+    fn clone(&self) -> Self {
+        FittedPhoto {
+            image: self.image.clone(), centered: self.centered, enabled: self.enabled,
+            scale: self.scale, offset: self.offset, drag: None, press: None, pinch: None,
+        }
+    }
+}
+impl FittedPhoto {
+    pub fn new(photo: &Photo) -> Self {
+        FittedPhoto {
+            image: Some(photo.image()), centered: false, enabled: true, scale: 1.0,
+            offset: (0.0, 0.0), drag: None, press: None, pinch: None,
+        }
+    }
+
+    pub fn camera(disabled: bool) -> Self {
+        FittedPhoto {
+            image: None, centered: true, enabled: !disabled, scale: 1.0,
+            offset: (0.0, 0.0), drag: None, press: None, pinch: None,
+        }
+    }
+
+    pub fn zoom(&self) -> f32 {self.scale}
+    pub fn preview(&mut self, image: Image) {self.image = Some(image);}
+    pub fn disable(&mut self, disabled: bool) {
+        self.enabled = !disabled;
+        if disabled {self.drag = None; self.press = None; self.pinch = None;}
+    }
+    pub fn reset(&mut self) {
+        self.image = None;
+        self.scale = 1.0;
+        self.offset = (0.0, 0.0);
+        self.drag = None;
+        self.press = None;
+        self.pinch = None;
+        self.enabled = false;
+    }
+
+    pub fn fitted(&self, available: (f32, f32)) -> Area {
+        let dimensions = self.image.as_ref().map_or((1, 1), |image| image.dimensions);
+        let mut fit = AspectFit::new(dimensions);
+        fit.request_width(vec![(0.0, f32::MAX)]);
+        fit.layout(available)[0]
+    }
+
+    pub fn pan(&mut self, delta: (f32, f32), available: (f32, f32)) {
+        let fitted = self.fitted(available);
+        let limit = (
+            ((fitted.size.0 * self.scale - available.0) / 2.0).max(0.0),
+            ((fitted.size.1 * self.scale - available.1) / 2.0).max(0.0),
+        );
+        self.offset = if self.centered {(0.0, 0.0)} else {
+            ((self.offset.0 + delta.0).clamp(-limit.0, limit.0),
+             (self.offset.1 + delta.1).clamp(-limit.1, limit.1))
+        };
+    }
+
+    pub fn zoom_at(&mut self, factor: f32, position: (f32, f32), available: (f32, f32)) {
+        if !factor.is_finite() || factor <= 0.0 {return;}
+        let position = (position.0 - available.0 / 2.0, position.1 - available.1 / 2.0);
+        let (anchor, scale) = if let Some((anchor, scale)) = &mut self.pinch {
+            *scale *= f64::from(factor);
+            (*anchor, *scale)
+        } else {
+            (((position.0 - self.offset.0) / self.scale,
+              (position.1 - self.offset.1) / self.scale), f64::from(self.scale) * f64::from(factor))
+        };
+        self.scale = scale.clamp(1.0, 8.0) as f32;
+        if !self.centered {
+            self.offset = (
+                position.0 - anchor.0 * self.scale,
+                position.1 - anchor.1 * self.scale,
+            );
+        }
+        self.pan((0.0, 0.0), available);
+    }
+}
+impl Drawable for FittedPhoto {
+    fn request_width(&mut self) -> (f32, f32) {(0.0, f32::MAX)}
+    fn request_height(&mut self, _: f32) -> (f32, f32) {(0.0, f32::MAX)}
+    fn layout(&mut self, size: (f32, f32)) -> LayoutTree {
+        self.pan((0.0, 0.0), size);
+        LayoutTree(size, vec![])
+    }
+    fn draw(&self, layout: &LayoutTree, offset: (f32, f32), bound: Rect) -> Vec<Instruction> {
+        let Some(image) = &self.image else {return vec![];};
+        let fitted = self.fitted(layout.0);
+        let clip = if self.centered {fitted} else {Area {offset: (0.0, 0.0), size: layout.0}};
+        let left = bound.0.max(offset.0 + clip.offset.0);
+        let top = bound.1.max(offset.1 + clip.offset.1);
+        let bound = (
+            left, top,
+            (bound.0 + bound.2).min(offset.0 + clip.offset.0 + clip.size.0) - left,
+            (bound.1 + bound.3).min(offset.1 + clip.offset.1 + clip.size.1) - top,
+        );
+        if bound.2 <= 0.0 || bound.3 <= 0.0 {return vec![];}
+        let size = (fitted.size.0 * self.scale, fitted.size.1 * self.scale);
+        let origin = (
+            offset.0 + (layout.0.0 - size.0) / 2.0 + self.offset.0,
+            offset.1 + (layout.0.1 - size.1) / 2.0 + self.offset.1,
+        );
+        image.draw(&LayoutTree(size, vec![]), origin, bound)
+    }
+    fn event(&mut self, ctx: &mut Context, layout: &LayoutTree, event: Box<dyn DynEvent>) {
+        if let Some(WindowEvent::Focused(false) | WindowEvent::Resized(_)) = event.downcast_ref() {
+            self.drag = None;
+            self.press = None;
+            self.pinch = None;
+        }
+        if !self.enabled || self.image.is_none() {return;}
+        if let Some(press) = event.downcast_ref::<Press>() {
+            match *press {
+                Press::Pending {id, position: Some(position)} if !self.centered && self.scale > 1.0 => {
+                    self.drag = Some(position);
+                    self.press = Some(id);
+                    ctx.emit(Press::Claim(id));
+                }
+                Press::Cancel(id) if self.press == Some(id) => {
+                    self.drag = None;
+                    self.press = None;
+                }
+                _ => {},
+            }
+        }
+        let Some(mouse) = event.downcast_ref::<MouseEvent>() else {return;};
+        match (mouse.state, mouse.position) {
+            (MouseState::ZoomStarted, position) => {
+                self.pinch = position.map(|position| (
+                    ((position.0 - layout.0.0 / 2.0 - self.offset.0) / self.scale,
+                     (position.1 - layout.0.1 / 2.0 - self.offset.1) / self.scale),
+                    f64::from(self.scale),
+                ));
+                self.drag = None;
+                self.press = None;
+            }
+            (MouseState::Zoom(factor), position)
+                if self.pinch.is_some() && factor.is_finite() && factor > 0.0 => {
+                if let Some(position) = position {self.zoom_at(factor, position, layout.0);}
+                else if let Some((_, scale)) = &mut self.pinch {*scale *= f64::from(factor);}
+            }
+            (MouseState::ZoomEnded, _) => self.pinch = None,
+            (MouseState::Pressed(MouseButton::Left), position) if !self.centered && self.scale > 1.0 => {
+                self.drag = position;
+            }
+            (MouseState::Moved | MouseState::Scroll(..), Some(position)) => {
+                if let Some(previous) = self.drag {
+                    self.pan((position.0 - previous.0, position.1 - previous.1), layout.0);
+                    self.drag = Some(position);
+                }
+            }
+            (MouseState::Released(MouseButton::Left), _) => {
+                self.drag = None;
+                self.press = None;
+            }
+            _ => {},
+        }
     }
 }
 

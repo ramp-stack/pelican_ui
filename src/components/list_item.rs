@@ -1,5 +1,6 @@
 use prism::drawable::text::Align;
 use ptsd::layout::{Column, Stack, Row, Padding, Offset, Size};
+use ptsd::content::ContentChildren;
 use prism::drawable::{Component};
 use prism::Context;
 use ptsd::interactions;
@@ -89,15 +90,10 @@ impl ListItem {
 }
 
 #[derive(Debug, Component, Clone)]
-pub struct Group(Column, Vec<ListItem>);
-impl Group {
-    pub fn new(items: Vec<ListItem>) -> Self {Group(Column::start(16.0), items)}
-}
-
-#[derive(Debug, Component, Clone)]
-pub struct ListItemGroup(Stack, Option<Text>, Option<Group>);
+pub struct ListItemGroup(Stack, Option<Text>, Option<ContentChildren>);
 impl ListItemGroup {
-    pub fn new(theme: &Theme, instructions: Option<String>, items: Vec<ListItem>, has_label: bool) -> Self {
+    pub fn new(theme: &Theme, instructions: Option<String>, mut items: ContentChildren, has_label: bool) -> Self {
+        *items.column() = Column::start(16.0);
         let layout = match items.is_empty() {
             true if has_label => {
                 Stack::new(Offset::Start, Offset::Start, Size::Fit, Size::Fit, Padding::default())
@@ -115,7 +111,7 @@ impl ListItemGroup {
             theme, &instructions.unwrap_or_default(), TextSize::Md, TextStyle::Secondary, align,
             None,
         ));
-        let group = (!items.is_empty()).then_some(Group::new(items));
+        let group = (!items.is_empty()).then_some(items);
         ListItemGroup(layout, instructions, group)
     }
 }
@@ -123,7 +119,7 @@ impl ListItemGroup {
 #[derive(Debug, Component, Clone)]
 pub struct ListItemSection(Column, Option<Text>, ListItemGroup);
 impl ListItemSection {
-    pub fn new(theme: &Theme, label: Option<String>, instructions: Option<String>, items: Vec<ListItem>) -> Self {
+    pub fn new(theme: &Theme, label: Option<String>, instructions: Option<String>, items: ContentChildren) -> Self {
         let text = label.as_ref().map(|label| {
             Text::new(theme, label, TextSize::H5, TextStyle::Heading, Align::Left, None)
         });

@@ -8,22 +8,30 @@ pub use ptsd::icons::Icons;
 use std::collections::HashMap;
 use std::fmt::{self, Display};
 
-use crate::components::Gifs;
 
 #[derive(Clone, Debug)]
 pub struct BrandResources {
-    pub wordmark: Svg,
+    pub wordmark: String,
+    pub wordmark_width: f32,
     pub logo: Svg,
-    pub app_icon: Svg,
+    pub app_icon: String,
     pub error: Svg,
     pub qr_code: Image,
     pub images: HashMap<String, Image>,
     pub svgs: HashMap<String, Svg>,
 }
 impl BrandResources {
-    pub fn new(assets: &Assets) -> Self {
+    pub fn new(assets: &Assets, wordmark_width: f32) -> Self {
         let get = |name: &str| {
             assets.get_asset_svg(name).unwrap_or_else(|| panic!("Missing asset: {name}"))
+        };
+        let image_path = |name: &str| {
+            assets.files().into_iter().find(|file| {
+                file.path().with_extension("").ends_with(name)
+                    && file.path().extension().is_some_and(|ext| matches!(ext.to_str(),
+                        Some("png" | "jpg" | "jpeg" | "svg")))
+            }).unwrap_or_else(|| panic!("Missing image asset: {name}"))
+                .path().to_string_lossy().into_owned()
         };
         let mut images = HashMap::new();
         let mut svgs = HashMap::new();
@@ -43,8 +51,8 @@ impl BrandResources {
         }
         Self {
             logo: get("logo"),
-            wordmark: get("wordmark"),
-            app_icon: get("app_icon"),
+            wordmark: image_path("wordmark"), wordmark_width,
+            app_icon: image_path("app_icon"),
             error: get("error"),
             qr_code: assets.get_asset_image("qr_code").unwrap(),
             images,
@@ -255,8 +263,27 @@ impl Button {
 }
 
 #[derive(Debug, Clone)]
-pub struct Theme(ptsd::Theme, BrandResources, Gifs);
+pub struct Theme(ptsd::Theme, BrandResources);
 impl Theme {
+    pub fn branded(
+        assets: &Vec<Dir<'static>>, color: Color, dark: Option<bool>,
+        icons: Vec<(Icons, Svg)>, wordmark_width: f32,
+    ) -> Self {
+        let assets = Assets::new(
+            assets.iter().cloned()
+                .chain([include_dir!("resources/icons"), include_dir!("resources")]).collect(),
+        );
+        let (mut inner, is_dark) = match dark {
+            Some(true) => (ptsd::Theme::dark(&assets, color), true),
+            Some(false) => (ptsd::Theme::light(&assets, color), false),
+            None => ptsd::Theme::from(&assets, color),
+        };
+        Icons::map(&mut inner.icons);
+        for (key, icon) in icons {inner.icons.insert_svg(key, icon);}
+        Button::map(&mut inner.colors, is_dark, color);
+        Theme(inner, BrandResources::new(&assets, wordmark_width))
+    }
+
     pub fn from(assets: &Vec<Dir<'static>>, color: Color) -> Self {
         let assets = Assets::new(
             assets.iter().cloned()
@@ -269,7 +296,7 @@ impl Theme {
         let mut inner: ptsd::Theme = theme;
         Icons::map(&mut inner.icons);
         Button::map(&mut inner.colors, is_dark, color);
-        Theme(inner, BrandResources::new(assets), Gifs::default())
+        Theme(inner, BrandResources::new(assets, 100.0))
     }
 
     pub fn dark(assets: &Vec<Dir<'static>>, color: Color) -> Self {
@@ -284,7 +311,7 @@ impl Theme {
 
         Icons::map(&mut inner.icons);
         Button::map(&mut inner.colors, true, color);
-        Theme(inner, BrandResources::new(assets), Gifs::default())
+        Theme(inner, BrandResources::new(assets, 100.0))
     }
     pub fn light(assets: &Vec<Dir<'static>>, color: Color) -> Self {
         let assets = Assets::new(
@@ -298,10 +325,9 @@ impl Theme {
 
         Icons::map(&mut inner.icons);
         Button::map(&mut inner.colors, false, color);
-        Theme(inner, BrandResources::new(assets), Gifs::default())
+        Theme(inner, BrandResources::new(assets, 100.0))
     }
 
-    pub fn gifs(&self) -> &Gifs {&self.2}
     pub fn colors(&self) -> &ColorResources {&self.0.colors}
     pub fn icons(&self) -> &IconResources {&self.0.icons}
     pub fn fonts(&self) -> &FontResources {&self.0.fonts}
@@ -327,6 +353,6 @@ impl Default for Theme {
 
         Icons::map(&mut inner.icons);
         Button::map(&mut inner.colors, true, color);
-        Theme(inner, BrandResources::new(assets), Gifs::default())
+        Theme(inner, BrandResources::new(assets, 100.0))
     }
 }

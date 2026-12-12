@@ -1,6 +1,7 @@
 use prism::Context;
-use prism::drawable::Component;
-use ptsd::layout::{Stack, Column};
+use prism::drawable::{Component, Drawable};
+use ptsd::content::ContentChildren;
+use ptsd::layout::{Stack, Column, Offset};
 use ptsd::interactions;
 
 use crate::Callback;
@@ -54,7 +55,13 @@ impl Checkbox {
 }
 
 #[derive(Debug, Component, Clone)]
-pub struct CheckboxList(Column, Vec<Checkbox>);
+pub struct CheckboxList(Stack, ContentChildren);
 impl CheckboxList {
-    pub fn new(items: Vec<Checkbox>) -> Self {CheckboxList(Column::center(0.0), items)}
+    pub fn new(items: Vec<Checkbox>) -> Self {
+        let groups = (0..items.len()).map(|index| index..index + 1).collect();
+        let children = items.into_iter().map(|item| Box::new(item) as Box<dyn Drawable>).collect();
+        CheckboxList(Stack::default(), ContentChildren::ready(
+            Offset::Start, children, groups, Column::center(0.0),
+        ))
+    }
 }

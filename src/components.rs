@@ -27,7 +27,7 @@ pub use qr_code::QRCode;
 mod qr_scanner;
 pub use qr_scanner::{QRCodeScanner, QrCodeFound};
 mod data_item;
-pub use data_item::DataItem;
+pub use data_item::{DataItem, Tabular};
 mod numerical_input;
 pub use numerical_input::*;
 mod keypad;
@@ -35,7 +35,7 @@ pub use keypad::Keypad;
 mod messages;
 pub use messages::*;
 mod typing;
-pub use typing::TypingIndicator;
+pub use typing::{TypingPanel, TypingIndicator};
 mod searchbar;
 pub use searchbar::{SearchBar, SearchbarEvent};
 mod sticker;
@@ -44,6 +44,6 @@ mod gif;
 pub use gif::{Gifs, Gif, GifPlayer, GifBatch, GifError, CheckedMediaPlayer};
 mod media_pages;
 pub use media_pages::{
-    FittedPhoto, MediaBadge, PlaybackView, PlaybackAction, ScrubPhase,
+    MediaBadge, PlaybackView, PlaybackAction, ScrubPhase,
     PlaybackBadge, PlaybackCallback, CameraView,
 };

@@ -6,6 +6,7 @@ use prism::events::{
 };
 use prism::hardware::{Image, Player};
 use ptsd::{emitters, events};
+pub use ptsd::media::{ScrubPhase, PlaybackAction, PlaybackBadge};
 use ptsd::display::Bin;
 use ptsd::layout::{Stack, Offset, Padding, Row, Column, Size, Slider as SliderLayout};
 
@@ -16,33 +17,29 @@ use std::{
 
 use crate::{Context, Callback, colors};
 use crate::theme::{Theme, Icons, Color};
-use crate::components::{Photo, Icon, Rectangle, Circle};
+use crate::components::{FittedPhoto, Photo, Icon, Rectangle, Circle};
 use crate::components::text::{Text, TextSize, TextStyle};
 use crate::components::button::GhostIconButton;
 use crate::interface::general::FullScreenOverlay;
 use crate::components::AspectFit as Fit;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ScrubPhase {Start, Move, End,}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum PlaybackAction {Toggle, Scrub(f32, ScrubPhase),}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum PlaybackBadge {Loading, Unplayable, Play, None,}
-
 crate::closure_trait!(PlaybackCallback, FnMut(&mut Context, PlaybackAction));
-
-#[derive(Debug, Component, Clone)]
-pub struct FittedPhoto(Fit, Image);
-impl FittedPhoto {
-    pub fn new(photo: &Photo) -> Self {Self(Fit::new(photo.size()), photo.image())}
-}
 
 /// Shared photo/video overlay used by public viewer components.
 #[derive(Debug, Component, Clone)]
 pub struct MediaBadge(Stack, Rectangle, Option<Icon>, Option<Text>);
 impl MediaBadge {
+    pub fn from_badge(theme: &Theme, badge: PlaybackBadge) -> Option<MediaBadge> {
+        match badge {
+            PlaybackBadge::Loading => Some(MediaBadge::label(theme, "Loading\u{2026}")),
+            PlaybackBadge::Unplayable => {
+                Some(MediaBadge::label(theme, "This video can't be played here"))
+            }
+            PlaybackBadge::Play => Some(MediaBadge::play(theme)),
+            PlaybackBadge::None => None,
+        }
+    }
+
     pub fn play(theme: &Theme) -> Self {
         Self(
             Stack::new(
@@ -82,25 +79,32 @@ impl MediaBadge {
 #[derive(Debug, Clone, Component)]
 pub struct PlaybackView(Stack, VideoScreen, FullScreenOverlay<Controls>);
 impl PlaybackView {
-    pub fn poster(theme: &Theme, poster: &Photo, on_action: Box<dyn PlaybackCallback>) -> Self {
-        Self(
+    pub fn poster(
+        theme: &Theme, poster: &Photo, badge: PlaybackBadge, playing: bool,
+        position: u64, duration: u64, progress: f32, on_action: Box<dyn PlaybackCallback>,
+    ) -> Self {
+        PlaybackView(
             Stack::new(
                 Offset::Center, Offset::End, Size::Fill, Size::Fill, Padding::default(),
             ),
             VideoScreen(ScreenBody(
-                Stack::fill(), Box::new(FittedPhoto::new(poster)),
-                Some(MediaBadge::label(theme, "Loading\u{2026}")),
+                Stack::fill(), Box::new(Bin(Fit::new(poster.size()), poster.image())),
+                MediaBadge::from_badge(theme, badge),
             )),
-            FullScreenOverlay::new(theme, Controls::new(theme, on_action)),
+            FullScreenOverlay::new(theme, Controls::new(theme, playing, position, duration, progress, on_action)),
         )
     }
-    pub fn player(theme: &Theme, player: Player, size: (u32, u32), on_action: Box<dyn PlaybackCallback>) -> Self {
-        Self(
+    pub fn player(
+        theme: &Theme, player: Player, size: (u32, u32), badge: PlaybackBadge,
+        playing: bool, position: u64, duration: u64, progress: f32,
+        on_action: Box<dyn PlaybackCallback>,
+    ) -> Self {
+        PlaybackView(
             Stack::new(
                 Offset::Center, Offset::End, Size::Fill, Size::Fill, Padding::default(),
             ),
-            VideoScreen(ScreenBody(Stack::fill(), Box::new(Bin(Fit::new(size), player)), None)),
-            FullScreenOverlay::new(theme, Controls::new(theme, on_action)),
+            VideoScreen(ScreenBody(Stack::fill(), Box::new(Bin(Fit::new(size), player)), MediaBadge::from_badge(theme, badge))),
+            FullScreenOverlay::new(theme, Controls::new(theme, playing, position, duration, progress, on_action)),
         )
     }
     pub fn set_player(&mut self, player: Player, size: (u32, u32)) {
@@ -108,14 +112,7 @@ impl PlaybackView {
     }
     pub fn progress(&mut self, value: f32) {self.2.content.scrubber.value = value;}
     pub fn badge(&mut self, theme: &Theme, badge: PlaybackBadge) {
-        self.1.0.2 = match badge {
-            PlaybackBadge::Loading => Some(MediaBadge::label(theme, "Loading\u{2026}")),
-            PlaybackBadge::Unplayable => {
-                Some(MediaBadge::label(theme, "This video can't be played here"))
-            }
-            PlaybackBadge::Play => Some(MediaBadge::play(theme)),
-            PlaybackBadge::None => None,
-        };
+        self.1.0.2 = MediaBadge::from_badge(theme, badge);
     }
     pub fn playing(&mut self, theme: &Theme, playing: bool) {
         self.2.content.toggle.1.show(theme, playing);
@@ -132,7 +129,7 @@ impl PlaybackView {
 #[derive(Debug, Clone, Component)]
 pub struct CameraView {
     layout: Stack,
-    preview: Bin<Fit, Option<Image>>,
+    preview: FittedPhoto,
     controls: FullScreenOverlay<CaptureControls>,
     #[skip] on_capture: Box<dyn Callback>,
 }
@@ -142,7 +139,7 @@ impl CameraView {
             layout: Stack::new(
                 Offset::Center, Offset::End, Size::Fill, Size::Fill, Padding::default(),
             ),
-            preview: Bin(Fit::new((1, 1)), None),
+            preview: FittedPhoto::camera(disabled),
             controls: FullScreenOverlay::new(
                 theme,
                 CaptureControls {
@@ -155,18 +152,20 @@ impl CameraView {
         }
     }
     pub fn disable(&mut self, disabled: bool) {
+        self.preview.disable(disabled);
         self.controls.content.capture.1.disable(disabled);
     }
+    pub fn zoom(&self) -> f32 {self.preview.zoom()}
     pub fn reset(&mut self, theme: &Theme) {
-        self.preview.1 = None;
+        self.preview.reset();
         self.controls.content.notice = None;
         self.controls.content.capture = GhostIconButton::capture(theme, true, self.on_capture.clone());
     }
     pub fn preview(&mut self, image: Image) {
-        self.preview.0 = Fit::new(image.dimensions);
-        self.preview.1 = Some(image);
+        self.preview.preview(image);
     }
     pub fn error(&mut self, theme: &Theme, message: &str, disabled: bool) {
+        self.preview.disable(true);
         self.controls.content.notice = Some(Text::new(
             theme, message, TextSize::Sm, TextStyle::Secondary, Align::Center, None,
         ));
@@ -210,36 +209,39 @@ struct Controls {
     duration: Bin<Stack, Text>,
 }
 impl Controls {
-    pub fn new(theme: &Theme, on_action: Box<dyn PlaybackCallback>) -> Self {
-        Self {
+    pub fn new(
+        theme: &Theme, playing: bool, position: u64, duration: u64,
+        progress: f32, on_action: Box<dyn PlaybackCallback>,
+    ) -> Self {
+        Controls {
             layout: Row::new(0.0, Offset::Center, Size::Fit, Padding(0.0, 0.0, 24.0, 0.0)),
             toggle: emitters::Button::new(Bin(
                 Stack::new(
                     Offset::Center, Offset::Center, Size::Fit, Size::Fit,
                     Padding(16.0, 4.0, 6.0, 16.0),
                 ),
-                Toggle::new(theme, on_action.clone()),
+                Toggle::new(theme, playing, on_action.clone()),
             )),
             position: Bin(
                 Stack::new(
                     Offset::Center, Offset::Center, Size::Fit, Size::Fill,
                     Padding(6.0, 4.0, 6.0, 16.0),
                 ),
-                Text::playback_time(theme, 0),
+                Text::playback_time(theme, position),
             ),
             scrubber: Bin(
                 Stack::new(
                     Offset::Center, Offset::Center, Size::Fit, Size::Fill,
                     Padding(6.0, 4.0, 6.0, 16.0),
                 ),
-                Scrubber::new(theme, on_action),
+                Scrubber::new(theme, progress, on_action),
             ),
             duration: Bin(
                 Stack::new(
                     Offset::Center, Offset::Center, Size::Fit, Size::Fill,
                     Padding(6.0, 4.0, 0.0, 16.0),
                 ),
-                Text::playback_time(theme, 0),
+                Text::playback_time(theme, duration),
             ),
         }
     }
@@ -248,14 +250,16 @@ impl Controls {
 #[derive(Debug, Component, Clone)]
 struct Toggle(Stack, Option<Icon>, Option<PauseBars>, #[skip] Box<dyn PlaybackCallback>);
 impl Toggle {
-    pub fn new(theme: &Theme, on_action: Box<dyn PlaybackCallback>) -> Self {
+    pub fn new(theme: &Theme, playing: bool, on_action: Box<dyn PlaybackCallback>) -> Self {
         let layout = Stack::new(
             Offset::Center, Offset::Center, Size::Static(40.0), Size::Static(40.0),
             Padding::default(),
         );
-        let mut toggle = Self(layout, None, None, on_action);
-        toggle.show(theme, false);
-        toggle
+        let color = theme.colors().get(colors::Text::Heading);
+        Toggle(
+            layout, (!playing).then(|| Icon::new(theme, Icons::Play, Some(color), 28.0)),
+            playing.then(|| PauseBars::new(theme)), on_action,
+        )
     }
 
     pub fn show(&mut self, theme: &Theme, playing: bool) {
@@ -300,13 +304,13 @@ struct Scrubber {
     #[skip] on_action: Box<dyn PlaybackCallback>,
 }
 impl Scrubber {
-    pub fn new(theme: &Theme, on_action: Box<dyn PlaybackCallback>) -> Self {
+    pub fn new(theme: &Theme, progress: f32, on_action: Box<dyn PlaybackCallback>) -> Self {
         let colors = theme.colors();
         let bar = |width: Size| {
             Stack::new(Offset::Start, Offset::Center, width, Size::Static(4.0), Padding::default())
         };
-        Self {
-            layout: SliderLayout::new(0.0, Size::Static(32.0)),
+        Scrubber {
+            layout: SliderLayout::new(progress, Size::Static(32.0)),
             background: Bin(
                 bar(Size::Fill), Rectangle::new(colors.get(colors::Outline::Primary), 2.0, None),
             ),

@@ -5,6 +5,7 @@ use ptsd::{events as event, emitters};
 use ptsd::display::{Opt, EitherOr};
 use ptsd::layout::{Stack, Row, Padding, Size, Offset, Column};
 use ptsd::{colors, TextSize};
+use ptsd::navigation::NavigationChanged;
 use uuid::Uuid;
 pub use ptsd::number::Number;
 
@@ -85,32 +86,32 @@ pub enum InputFormat {Numerical, Date, Time,}
 pub struct NumericalInput(Stack, _NumericalInput);
 impl NumericalInput {
     pub fn numerical(theme: &Theme, instructions: &str) -> Self {
-        let input: SlotDisplay = SlotDisplay::currency(theme);
-        let input = _NumericalInput::new(theme, instructions, input);
+        let input: SlotDisplay = SlotDisplay::currency(theme, None);
+        let input = _NumericalInput::new(theme, instructions, input, true);
         let layout =
             Stack::new(Offset::Center, Offset::Center, Size::Fill, Size::Fill, Padding::default());
         NumericalInput(layout, input)
     }
 
     pub fn date(theme: &Theme, instructions: &str) -> Self {
-        let input: SlotDisplay = SlotDisplay::date(theme);
-        let input = _NumericalInput::new(theme, instructions, input);
+        let input: SlotDisplay = SlotDisplay::date(theme, None);
+        let input = _NumericalInput::new(theme, instructions, input, true);
         let layout =
             Stack::new(Offset::Center, Offset::Center, Size::Fill, Size::Fill, Padding::default());
         NumericalInput(layout, input)
     }
 
     pub fn time(theme: &Theme, instructions: &str) -> Self {
-        let input: SlotDisplay = SlotDisplay::time(theme);
-        let input = _NumericalInput::new(theme, instructions, input);
+        let input: SlotDisplay = SlotDisplay::time(theme, None);
+        let input = _NumericalInput::new(theme, instructions, input, true);
         let layout =
             Stack::new(Offset::Center, Offset::Center, Size::Fill, Size::Fill, Padding::default());
         NumericalInput(layout, input)
     }
 
     pub fn number(theme: &Theme, instructions: &str) -> Self {
-        let input: SlotDisplay = SlotDisplay::number(theme);
-        let input = _NumericalInput::new(theme, instructions, input);
+        let input: SlotDisplay = SlotDisplay::number(theme, None);
+        let input = _NumericalInput::new(theme, instructions, input, true);
         let layout =
             Stack::new(Offset::Center, Offset::Center, Size::Fill, Size::Fill, Padding::default());
         NumericalInput(layout, input)
@@ -118,7 +119,7 @@ impl NumericalInput {
 
     pub fn display_currency(theme: &Theme, amount: impl Into<Number>, instructions: &str) -> Self {
         let input =
-            _NumericalInput::new(theme, instructions, SlotDisplay::display_currency(theme, amount));
+            _NumericalInput::new(theme, instructions, SlotDisplay::display_currency(theme, amount), false);
         let layout =
             Stack::new(Offset::Center, Offset::Center, Size::Fill, Size::Fit, Padding::default());
         NumericalInput(layout, input)
@@ -126,42 +127,18 @@ impl NumericalInput {
 
     pub fn display_number(theme: &Theme, amount: impl Into<Number>, instructions: &str) -> Self {
         let input =
-            _NumericalInput::new(theme, instructions, SlotDisplay::display_number(theme, amount));
+            _NumericalInput::new(theme, instructions, SlotDisplay::display_number(theme, amount), false);
         let layout =
             Stack::new(Offset::Center, Offset::Center, Size::Fill, Size::Fit, Padding::default());
         NumericalInput(layout, input)
     }
 
-    pub fn value(&self) -> String {
-        let mut out = String::new();
-
-        for slot in &self.1.inner.1.1 {
-            if let SlotType::GhostInputWithDefault(inputs, limit, _) = &slot.2
-                && inputs.chars().count() < *limit
-            {
-                return String::new();
-            }
-
-            let s = match slot.2.get_visual() {
-                SlotVisual::Primary(s) | SlotVisual::Ghost(s) => s,
-                SlotVisual::None => continue,
-            };
-
-            for ch in s.chars() {
-                match ch.is_ascii_digit() || matches!(ch, '$' | '.' | ',' | '-' | ':' | '/') {
-                    true => out.push(ch),
-                    false => out.push('0'),
-                }
-            }
-        }
-
-        out
-    }
+    pub fn value(&self) -> String {self.1.inner.1.1.value()}
 
     pub fn error(&mut self, error: Result<String, String>) {self.1.error(error);}
 
-    pub fn new(theme: &Theme, instructions: &str, input: SlotDisplay) -> Self {
-        let input = _NumericalInput::new(theme, instructions, input);
+    pub fn new(theme: &Theme, instructions: &str, input: SlotDisplay, focused: bool) -> Self {
+        let input = _NumericalInput::new(theme, instructions, input, focused);
         let layout =
             Stack::new(Offset::Center, Offset::Center, Size::Fill, Size::Fill, Padding::default());
         NumericalInput(layout, input)
@@ -171,10 +148,11 @@ impl NumericalInput {
 #[derive(Clone, Debug, Component)]
 pub struct _NumericalInput {
     layout: Column,
-    inner: emitters::TextInput<SlotDisplay>,
+    inner: emitters::Selectable<emitters::TextInput<SlotDisplay>>,
     _subtext: EitherOr<Text, NumericalInputError>,
     #[skip] error: Option<String>,
     #[skip] subtext: (Option<String>, String),
+    #[skip] autofocus: bool,
 }
 impl _NumericalInput {
     pub fn error(&mut self, error: Result<String, String>) {
@@ -200,18 +178,26 @@ impl _NumericalInput {
         }
     }
 
-    pub fn new(theme: &Theme, instructions: &str, input: SlotDisplay) -> Self {
+    pub fn new(theme: &Theme, instructions: &str, input: SlotDisplay, focused: bool) -> Self {
         let layout = Column::new(24.0, Offset::Center, Size::Fit, Padding::new(64.0), None);
         let help =
             Text::new(theme, instructions, TextSize::Lg, TextStyle::Secondary, Align::Center, None);
         let error = NumericalInputError::new(theme);
         _NumericalInput {
             layout,
-            inner: emitters::TextInput::new(input, false).1,
+            inner: emitters::TextInput::new(input, focused),
             _subtext: EitherOr::new(help, error),
             error: None,
             subtext: (None, instructions.to_string()),
+            autofocus: focused,
         }
+    }
+}
+
+#[on_event]
+impl OnEvent<NavigationChanged> for _NumericalInput {
+    fn on(&mut self, _ctx: &mut Context, event: NavigationChanged) -> Vec<Box<dyn DynEvent>> {
+        prism::events![event::TextInput::Focused(self.autofocus), event]
     }
 }
 
@@ -235,47 +221,28 @@ pub struct SlotDisplay(
     #[skip] bool,
     #[skip] Theme,
     #[skip] Option<Uuid>,
+    #[skip] bool,
 );
 impl SlotDisplay {
-    pub fn currency(theme: &Theme) -> Self {
-        let slots = vec![
-            Slot::new(theme, SlotType::Fixed('$')),
-            Slot::new(
-                theme,
-                SlotType::InputWithDefault(String::new(), 6, '0', InputFormat::Numerical),
-            ),
-            Slot::new(theme, SlotType::TriggersGhost('.', false)),
-            Slot::new(
-                theme,
-                SlotType::TriggeredGhostInputWithDefault(String::new(), 1, '0', false),
-            ),
-            Slot::new(
-                theme,
-                SlotType::TriggeredGhostInputWithDefault(String::new(), 1, '0', false),
-            ),
-        ];
-
-        SlotDisplay(Row::center(0.0), slots, true, None, false, theme.clone(), None)
+    pub fn currency(theme: &Theme, preset: Option<&str>) -> Self {
+        let slots = SlotDisplay::slots(theme, vec![
+            SlotType::Fixed('$'),
+            SlotType::InputWithDefault(String::new(), 6, '0', InputFormat::Numerical),
+            SlotType::TriggersGhost('.', false),
+            SlotType::TriggeredGhostInputWithDefault(String::new(), 1, '0', false),
+            SlotType::TriggeredGhostInputWithDefault(String::new(), 1, '0', false),
+        ], preset);
+        SlotDisplay(Row::center(0.0), slots, true, None, false, theme.clone(), None, preset.is_some())
     }
 
-    pub fn number(theme: &Theme) -> Self {
-        let slots = vec![
-            Slot::new(
-                theme,
-                SlotType::InputWithDefault(String::new(), 6, '0', InputFormat::Numerical),
-            ),
-            Slot::new(theme, SlotType::TriggersGhost('.', false)),
-            Slot::new(
-                theme,
-                SlotType::TriggeredGhostInputWithDefault(String::new(), 1, '0', false),
-            ),
-            Slot::new(
-                theme,
-                SlotType::TriggeredGhostInputWithDefault(String::new(), 1, '0', false),
-            ),
-        ];
-
-        SlotDisplay(Row::center(0.0), slots, true, None, false, theme.clone(), None)
+    pub fn number(theme: &Theme, preset: Option<&str>) -> Self {
+        let slots = SlotDisplay::slots(theme, vec![
+            SlotType::InputWithDefault(String::new(), 6, '0', InputFormat::Numerical),
+            SlotType::TriggersGhost('.', false),
+            SlotType::TriggeredGhostInputWithDefault(String::new(), 1, '0', false),
+            SlotType::TriggeredGhostInputWithDefault(String::new(), 1, '0', false),
+        ], preset);
+        SlotDisplay(Row::center(0.0), slots, true, None, false, theme.clone(), None, preset.is_some())
     }
 
     pub fn display_currency(theme: &Theme, amount: impl Into<Number>) -> Self {
@@ -283,7 +250,7 @@ impl SlotDisplay {
 
         let value = number.value();
         let mut display =
-            Self(Row::center(0.0), vec![], false, Some(number), true, theme.clone(), None);
+            SlotDisplay(Row::center(0.0), vec![], false, Some(number), true, theme.clone(), None, false);
         display.show(value);
         display
     }
@@ -293,34 +260,129 @@ impl SlotDisplay {
 
         let value = number.value();
         let mut display =
-            Self(Row::center(0.0), vec![], false, Some(number), false, theme.clone(), None);
+            SlotDisplay(Row::center(0.0), vec![], false, Some(number), false, theme.clone(), None, false);
         display.show(value);
         display
     }
 
-    pub fn date(theme: &Theme) -> Self {
-        let slots = vec![
-            Slot::new(theme, SlotType::GhostInputWithDefault(String::new(), 1, 'D')),
-            Slot::new(theme, SlotType::GhostInputWithDefault(String::new(), 1, 'D')),
-            Slot::new(theme, SlotType::Fixed('-')),
-            Slot::new(theme, SlotType::GhostInputWithDefault(String::new(), 1, 'M')),
-            Slot::new(theme, SlotType::GhostInputWithDefault(String::new(), 1, 'M')),
-        ];
-
-        SlotDisplay(Row::center(0.0), slots, true, None, false, theme.clone(), None)
+    pub fn date(theme: &Theme, preset: Option<&str>) -> Self {
+        let slots = SlotDisplay::slots(theme, vec![
+            SlotType::GhostInputWithDefault(String::new(), 1, 'D'),
+            SlotType::GhostInputWithDefault(String::new(), 1, 'D'), SlotType::Fixed('-'),
+            SlotType::GhostInputWithDefault(String::new(), 1, 'M'),
+            SlotType::GhostInputWithDefault(String::new(), 1, 'M'),
+        ], preset);
+        SlotDisplay(Row::center(0.0), slots, true, None, false, theme.clone(), None, preset.is_some())
     }
 
-    pub fn time(theme: &Theme) -> Self {
-        let slots = vec![
-            Slot::new(theme, SlotType::GhostInputWithDefault(String::new(), 1, '0')),
-            Slot::new(theme, SlotType::GhostInputWithDefault(String::new(), 1, '0')),
-            Slot::new(theme, SlotType::Fixed(':')),
-            Slot::new(theme, SlotType::GhostInputWithDefault(String::new(), 1, '0')),
-            Slot::new(theme, SlotType::GhostInputWithDefault(String::new(), 1, '0')),
-        ];
-
-        SlotDisplay(Row::center(0.0), slots, true, None, false, theme.clone(), None)
+    pub fn time(theme: &Theme, preset: Option<&str>) -> Self {
+        let slots = SlotDisplay::slots(theme, vec![
+            SlotType::GhostInputWithDefault(String::new(), 1, '0'),
+            SlotType::GhostInputWithDefault(String::new(), 1, '0'), SlotType::Fixed(':'),
+            SlotType::GhostInputWithDefault(String::new(), 1, '0'),
+            SlotType::GhostInputWithDefault(String::new(), 1, '0'),
+        ], preset);
+        SlotDisplay(Row::center(0.0), slots, true, None, false, theme.clone(), None, preset.is_some())
     }
+
+    pub fn slots(theme: &Theme, mut slots: Vec<SlotType>, preset: Option<&str>) -> Vec<Slot> {
+        if let Some(preset) = preset {
+            let decimal = slots.iter().any(|slot| matches!(slot, SlotType::TriggersGhost('.', _)));
+            for ch in preset.chars() {
+                if ch.is_ascii_digit() || ch == '.' && decimal {
+                    assert!(SlotDisplay::edit(&mut slots, &Key::Character(ch.to_string())),
+                        "Numeric preset does not fit its input");
+                } else {
+                    assert!(ch == ',' && decimal || slots.contains(&SlotType::Fixed(ch)),
+                        "Numeric preset contains unsupported formatting");
+                }
+            }
+        }
+        slots.into_iter().map(|slot| Slot::new(theme, slot)).collect()
+    }
+
+    pub fn value(&self) -> String {
+        let entered = self.1.iter().any(|slot| match &slot.2 {
+            SlotType::InputWithDefault(text, ..) | SlotType::GhostInputWithDefault(text, ..)
+                | SlotType::TriggeredGhostInputWithDefault(text, ..) => !text.is_empty(),
+            SlotType::TriggersGhost(_, enabled) => *enabled,
+            _ => false,
+        });
+        if !entered && (self.7 || self.1.iter().any(|slot| {
+            matches!(slot.2, SlotType::GhostInputWithDefault(..))
+        })) {return String::new();}
+        let mut out = String::new();
+        for slot in &self.1 {
+            // Partial dates and times must reach validation instead of looking like an empty field.
+            if let SlotType::GhostInputWithDefault(inputs, ..) = &slot.2 {
+                out.push_str(inputs);
+                continue;
+            }
+            let text = match slot.2.get_visual() {
+                SlotVisual::Primary(text) | SlotVisual::Ghost(text) => text,
+                SlotVisual::None => continue,
+            };
+            out.extend(text.chars().map(|ch| {
+                if ch.is_ascii_digit() || matches!(ch, '$' | '.' | ',' | '-' | ':' | '/') {ch} else {'0'}
+            }));
+        }
+        out
+    }
+
+    pub fn edit(slots: &mut [SlotType], key: &Key) -> bool {
+        let deleting = matches!(key, Key::Delete | Key::Backspace);
+        let start = if deleting {0} else {slots.iter().rposition(|slot| {
+            matches!(slot, SlotType::TriggersGhost(_, true))
+        }).unwrap_or(0)};
+        let mut changed = false;
+        for step in 0..slots.len() {
+            let index = if deleting {slots.len() - 1 - step} else {step};
+            if !deleting && index < start {continue;}
+            match (key, &mut slots[index]) {
+                (Key::Delete | Key::Backspace, SlotType::TriggersGhost(_, enabled)) if *enabled => {
+                    *enabled = false;
+                    changed = true;
+                }
+                (Key::Delete | Key::Backspace, SlotType::InputWithDefault(text, ..)
+                    | SlotType::GhostInputWithDefault(text, ..)
+                    | SlotType::TriggeredGhostInputWithDefault(text, ..)) => {
+                    changed = text.pop().is_some();
+                }
+                (Key::Character(text), slot) if text.len() == 1 => {
+                    let ch = text.chars().next().unwrap();
+                    match slot {
+                        SlotType::InputWithDefault(value, limit, _, _) if ch.is_ascii_digit() => {
+                            if value == "0" {value.clear();}
+                            if value.len() < *limit {value.push(ch); changed = true;}
+                        }
+                        SlotType::GhostInputWithDefault(value, limit, _)
+                            | SlotType::TriggeredGhostInputWithDefault(value, limit, _, true)
+                            if ch.is_ascii_digit() && value.len() < *limit => {
+                            value.push(ch);
+                            changed = true;
+                        }
+                        SlotType::TriggersGhost(trigger, enabled) if *trigger == ch => {
+                            changed = !*enabled;
+                            *enabled = true;
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            if changed {break;}
+        }
+        let mut triggered = false;
+        for slot in slots {
+            match slot {
+                SlotType::TriggersGhost(_, enabled) => triggered = *enabled,
+                SlotType::TriggeredGhostInputWithDefault(_, _, _, enabled) => *enabled = triggered,
+                _ => {}
+            }
+        }
+        changed
+    }
+
 }
 #[on_change(async {
     match &mut self.3 {
@@ -353,129 +415,28 @@ impl OnEvent<FormEvent> for SlotDisplay {
 #[on_event]
 impl OnEvent<event::TextInput> for SlotDisplay {
     fn on(&mut self, ctx: &mut Context, event: event::TextInput) -> Vec<Box<dyn DynEvent>> {
-        if self.2 && let event::TextInput::Edited(key) = &event
-        {
-            let mut changed = false;
-            let mut reversed = false;
-            let mut slots: Vec<Slot> = vec![];
-            let mut start = 0;
-
-            match key {
-                Key::Delete | Key::Backspace => {
-                    reversed = true;
-                    slots = self.1.clone().into_iter().rev().collect::<Vec<_>>();
-                }
-                _ => {
-                    slots = self.1.clone();
-                    for (i, slot) in slots.iter_mut().enumerate() {
-                        if let SlotType::TriggersGhost(_, is_on) = slot.2 && is_on {start = i;}
-                    }
-                }
-            }
-
-            for (i, slot) in slots.iter_mut().enumerate() {
-                if start != 0 && i < start {continue;}
-                let mut edited = false;
-                match key {
-                    Key::Delete | Key::Backspace => match &mut slot.2 {
-                        SlotType::TriggersGhost(_, is_on) if *is_on => {
-                            *is_on = false;
-                            edited = true;
-                        }
-                        SlotType::InputWithDefault(inputs, _, _, _)
-                        | SlotType::GhostInputWithDefault(inputs, _, _)
-                        | SlotType::TriggeredGhostInputWithDefault(inputs, _, _, _) => {
-                            if inputs.pop().is_some() {edited = true;}
-                        }
-                        _ => {}
-                    },
-                    Key::Character(character) => {
-                        let character = character.clone();
-                        if matches!(
-                            character.as_str(),
-                            "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
-                        ) {
-                            match &mut slot.2 {
-                                SlotType::InputWithDefault(inputs, limit, default, _) => {
-                                    if inputs.len() < *limit
-                                        && (!inputs.is_empty() || *default.to_string() != character)
-                                    {
-                                        inputs.push(character.chars().next().unwrap());
-                                        edited = true;
-                                    }
-                                }
-                                SlotType::GhostInputWithDefault(inputs, limit, _) => {
-                                    if inputs.len() < *limit {
-                                        inputs.push(character.chars().next().unwrap());
-                                        edited = true;
-                                    }
-                                }
-                                SlotType::TriggeredGhostInputWithDefault(
-                                    inputs,
-                                    limit,
-                                    _,
-                                    is_on,
-                                ) if *is_on && inputs.len() < *limit => {
-                                    inputs.push(character.chars().next().unwrap());
-                                    edited = true;
-                                }
-                                _ => {}
-                            }
-                        } else if let SlotType::TriggersGhost(trigger, is_on) = &mut slot.2
-                            && *trigger.to_string() == character
-                        {
-                            *is_on = true;
-                            edited = true;
-                        }
-                    }
-                    _ => {}
-                }
-
-                if edited {
+        if self.2 && let event::TextInput::Edited(key) = &event {
+            let mut values = self.1.iter().map(|slot| slot.2.clone()).collect::<Vec<_>>();
+            if SlotDisplay::edit(&mut values, key) {
+                for (slot, value) in self.1.iter_mut().zip(values) {
+                    if slot.2 == value {continue;}
+                    slot.2 = value;
                     match slot.2.get_visual() {
-                        SlotVisual::Primary(v) => {
-                            slot.1.inner().left().spans[0].text = v;
+                        SlotVisual::Primary(text) => {
+                            slot.1.inner().left().spans[0].text = text;
                             slot.1.inner().display_left(true);
                             slot.1.display(true);
                         }
-                        SlotVisual::Ghost(v) => {
-                            slot.1.inner().right().spans[0].text = v;
+                        SlotVisual::Ghost(text) => {
+                            slot.1.inner().right().spans[0].text = text;
                             slot.1.inner().display_left(false);
                             slot.1.display(true);
                         }
                         SlotVisual::None => slot.1.display(false),
                     }
                 }
-
-                if edited {changed = true; break;}
+                if let Some(form) = self.6 {ctx.emit(FormEvent::Refresh(form));}
             }
-
-            if reversed {slots = slots.into_iter().rev().collect::<Vec<_>>();}
-            self.1 = slots;
-
-            let mut triggered = false;
-            for slot in &mut self.1 {
-                if let SlotType::TriggersGhost(_, is_on) = slot.2 {
-                    triggered = is_on;
-                } else if let SlotType::TriggeredGhostInputWithDefault(_, _, _, is_on) = &mut slot.2
-                {
-                    *is_on = triggered;
-                    match slot.2.get_visual() {
-                        SlotVisual::Primary(v) => {
-                            slot.1.inner().left().spans[0].text = v;
-                            slot.1.inner().display_left(true);
-                            slot.1.display(true);
-                        }
-                        SlotVisual::Ghost(v) => {
-                            slot.1.inner().right().spans[0].text = v;
-                            slot.1.inner().display_left(false);
-                            slot.1.display(true);
-                        }
-                        SlotVisual::None => {slot.1.display(false);}
-                    }
-                }
-            }
-            if changed && let Some(form) = self.6 {ctx.emit(FormEvent::Refresh(form));}
         }
         prism::events![event]
     }

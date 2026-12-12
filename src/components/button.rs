@@ -4,12 +4,13 @@ use prism::drawable::{Drawable, Component};
 use ptsd::layout::{Wrap, Offset, Padding, Row, Size, Stack};
 use ptsd::interactions;
 use ptsd::display::Bin;
+use ptsd::Value;
 use ptsd::theme::{Color, TextSize};
 
 use crate::Callback;
 use crate::theme::{self, Variant, Theme, ButtonColorScheme, Icons};
 use crate::components::text::{Text, TextStyle};
-use crate::components::{Icon, Rectangle};
+use crate::components::{Icon, Rectangle, NotificationBadge};
 
 #[derive(Eq, Clone, Copy, Debug, PartialEq)]
 pub enum ButtonStyle {Primary, Secondary, Ghost,}
@@ -121,7 +122,10 @@ impl IconButtonGroup {
 #[derive(Debug, Component, Clone)]
 pub struct PrimaryButton(Stack, pub interactions::Button);
 impl PrimaryButton {
-    pub fn new(theme: &Theme, label: &str, layout: Stack, mut on_click: impl FnMut(&mut Context, &Theme) + Clone + 'static) -> Self {
+    pub fn new(
+        theme: &Theme, label: &str, layout: Stack,
+        mut on_click: impl FnMut(&mut Context, &Theme) + Clone + 'static, is_disabled: bool,
+    ) -> Self {
         let colors = theme::ButtonColorSet::new(theme.colors(), Variant::Primary);
         let buttons = [colors.default, colors.hover, colors.pressed, colors.disabled];
         let [default, hover, pressed, disabled] = buttons.map(|colors| {
@@ -143,9 +147,9 @@ impl PrimaryButton {
         let callback = Box::new(move |ctx: &mut Context| (on_click)(ctx, &theme));
         PrimaryButton(
             Stack::default(),
-            interactions::Button::new(
+            interactions::Button::with_disabled(
                 default, Some(hover), Some(pressed), Some(disabled), None::<Bin<Stack, Button>>,
-                callback, true,
+                callback, true, is_disabled,
             ),
         )
     }
@@ -368,16 +372,23 @@ impl GhostIconButton {
     }
 
     pub fn new(theme: &Theme, icon: Icons, layout: Stack, on_click: impl FnMut(&mut Context, &Theme) + Clone + 'static) -> Self {
+        GhostIconButton::with_badge(theme, icon, layout, on_click, false.into())
+    }
+
+    pub fn with_badge(
+        theme: &Theme, icon: Icons, layout: Stack,
+        on_click: impl FnMut(&mut Context, &Theme) + Clone + 'static, badge: Value<bool>,
+    ) -> GhostIconButton {
         let mut on_click = on_click;
         let colors = theme::ButtonColorSet::new(theme.colors(), Variant::Ghost);
         let buttons = [colors.default, colors.hover, colors.pressed, colors.disabled];
         let [default, hover, pressed, disabled] = buttons.map(|colors| {
             Bin(
                 layout.clone(),
-                IconButton::new(
+                NotificationBadge::new(theme, IconButton::new(
                     theme, icon, ButtonStyle::Ghost, ButtonSize::Medium, colors.background, colors.outline,
                     colors.label,
-                ),
+                ), badge.clone()),
             )
         });
 
@@ -386,7 +397,7 @@ impl GhostIconButton {
         GhostIconButton(
             Stack::default(),
             interactions::Button::new(
-                default, Some(hover), Some(pressed), Some(disabled), None::<Bin<Stack, IconButton>>,
+                default, Some(hover), Some(pressed), Some(disabled), None::<Bin<Stack, NotificationBadge>>,
                 callback, false,
             ),
         )

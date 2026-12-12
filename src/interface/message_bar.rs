@@ -107,6 +107,25 @@ impl Drawable for MessageBar {
         for event in self.0.on_event(ctx, layout, event) {self.0.event(ctx, layout, event);}
     }
 
+    fn retain(&mut self, ctx: &mut Context, old: &dyn Drawable) {
+        let Some(old) = old.downcast_ref::<MessageBar>() else {return;};
+        if self.0.attachments != old.0.attachments {return;}
+        self.0.field.1.retain_editing(&old.0.field.1);
+        self.0.keyboard_handoff = old.0.keyboard_handoff;
+        self.0.handoff_frame = old.0.handoff_frame.clone();
+        self.0.resting_bottom = old.0.resting_bottom;
+        self.0.active = old.0.active;
+        self.0.custom_keyboard_visible = old.0.custom_keyboard_visible;
+        self.0.initial = old.0.initial;
+        self.0.submission_pending = old.0.submission_pending;
+        self.0.drafts = old.0.drafts.clone();
+        self.0.pasting = old.0.pasting.clone();
+        self.0.panels = old.0.panels.clone();
+        self.0.refresh_drafts(ctx);
+        self.0.refresh_panels(ctx);
+        self.0.refresh_toolbar(ctx);
+    }
+
     fn changed(&mut self) -> ListenFuture<'_> {
         Box::pin(async move {
             let callback = Component::listen(&mut self.0).await;
@@ -330,7 +349,7 @@ impl MessageBarContent {
         let prepare = match data {
             Some(Data::Text(text)) => {
                 if let Some(url) = Gif::pasted_url(&text) {
-                    let mut resolve = self.theme.gifs().resolve(url);
+                    let mut resolve = ptsd::media::Gifs::get(ctx).resolve(url);
                     fallback = Some(text);
                     Task::spawn(move || {
                         futures::executor::block_on(resolve.next()).flatten().map(SendEvent::Gif)

@@ -93,7 +93,17 @@ impl Text {
     pub fn fit(mut self) -> Self {self.inner = self.inner.fit(); self}
 
     /// Underline web links and let the surrounding scroller arbitrate taps.
-    pub fn links(mut self) -> Self {self.links = true; self}
+    pub fn linked(
+        theme: &Theme, text: &str, text_size: TextSize, style: TextStyle,
+        align: Align, max_lines: Option<u32>, fitted: bool,
+    ) -> Self {
+        let (color, font) = style.get(theme);
+        let size = theme.fonts().get_size(text_size);
+        let mut inner = PrismText::new(text, font, size, color.into(), align);
+        inner.spans[0].line_height = Some(size * 1.25);
+        inner.max_lines = max_lines;
+        Text {inner: if fitted {inner.fit()} else {inner}, links: true}
+    }
 
     pub fn link_regions(text: &BasicText) -> Vec<(String, Rect)> {
         let value: String = text.spans.iter().map(|span| span.text.as_str()).collect();
@@ -501,7 +511,11 @@ impl Drawable for TextEditor {
 
     fn event(&mut self, ctx: &mut Context, sized: &LayoutTree, event: Box<dyn DynEvent>) {
         if let Some(scroll) = event.downcast_ref::<InputScroll>() {
-            if !self.is_native() && !scroll.handled.get() && scroll.mouse.position.is_some()
+            // A touch drag stays with the editor that received its initial press.
+            // Wheel events follow the current pointer instead.
+            let owns_scroll = if ctx.window.is_mobile {self.scroll_press.is_some()}
+                else {scroll.mouse.position.is_some()};
+            if !self.is_native() && !scroll.handled.get() && owns_scroll
                 && self.content_height > self.viewport.1
                 && let MouseState::Scroll(_, mut delta) = scroll.mouse.state
                 && delta.is_finite()
@@ -512,7 +526,7 @@ impl Drawable for TextEditor {
                 // A mobile drag stays with its field until the finger lifts.
                 if !ctx.window.is_mobile && next == self.scroll {return;}
                 scroll.handled.set(true);
-                if ctx.window.is_mobile && self.scroll_press.is_some() && !self.scroll_dragging {
+                if ctx.window.is_mobile && !self.scroll_dragging {
                     self.scroll_travel += delta;
                     self.scroll_dragging = self.scroll_travel.abs() > 8.0;
                     delta = if self.scroll_dragging {

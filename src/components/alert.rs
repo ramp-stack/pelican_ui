@@ -1,5 +1,4 @@
 use prism::drawable::Component;
-use prism::Context;
 use ptsd::display::Bin;
 use ptsd::layout::{Column, Row, Offset, Size, Padding};
 use prism::drawable::text::Align;
@@ -13,7 +12,7 @@ use crate::theme::{Theme, Icons, Color};
 #[derive(Debug, Component, Clone)]
 pub struct Alert(Column, Bin<Row, (Icon, Text)>, Option<QuickActions>);
 impl Alert {
-    pub fn new(theme: &Theme, message: &str) -> Self {
+    pub fn new(theme: &Theme, message: &str, action: Option<ActionData>) -> Self {
         let icon: Icons = Icons::Warning;
         let color: Color = theme.colors().get(ptsd::Status::Warning);
         let message =
@@ -22,11 +21,11 @@ impl Alert {
         Alert(
             Column::new(0.0, Offset::Center, Size::Fit, Padding::default(), None),
             Bin(Row::new(4.0, Offset::Center, Size::Fit, Padding::new(12.0)), (icon, message)),
-            None,
+            action.map(|action| QuickActions::new(theme, Offset::Center, vec![action])),
         )
     }
 
-    pub fn danger(theme: &Theme, message: &str) -> Self {
+    pub fn danger(theme: &Theme, message: &str, action: Option<ActionData>) -> Self {
         let icon: Icons = Icons::Block;
         let color: Color = theme.colors().get(ptsd::Status::Danger);
         let message =
@@ -35,20 +34,8 @@ impl Alert {
         Alert(
             Column::new(0.0, Offset::Center, Size::Fit, Padding::default(), None),
             Bin(Row::new(4.0, Offset::Center, Size::Fit, Padding::new(12.0)), (icon, message)),
-            None,
+            action.map(|action| QuickActions::new(theme, Offset::Center, vec![action])),
         )
     }
 
-    pub fn with_action(
-        mut self, theme: &Theme, label: &str,
-        on_click: impl FnMut(&mut Context, &Theme) + Clone + 'static,
-    ) -> Self {
-        self.2 = Some(QuickActions::new(
-            theme, Offset::Center,
-            vec![ActionData::new(label, None, Icons::Info, Box::new(on_click))],
-        ));
-        self
-    }
-
-    pub fn default(theme: &Theme) -> Self {Self::new(theme, "Careful, there's a lot you can do.")}
 }

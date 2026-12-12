@@ -3,11 +3,12 @@
 use prism::drawable::Component;
 use prism::drawable::text::Align;
 use ptsd::layout::{Column, Row, Padding, Offset, Size};
+use ptsd::content::ContentChildren;
 use ptsd::theme::TextSize;
 
 use crate::components::text::{Text, TextStyle};
 use crate::components::button::{QuickActions, ActionData};
-use crate::components::list_item::{ListItem, ListItemGroup};
+use crate::components::list_item::ListItemGroup;
 use crate::theme::Theme;
 
 #[derive(Debug, Component, Clone)]
@@ -16,7 +17,7 @@ pub struct DataItem(
     Text,
     Option<Text>,
     Option<Text>,
-    Option<Table>,
+    Option<ContentChildren>,
     Option<ListItemGroup>,
     Option<QuickActions>,
 );
@@ -26,28 +27,29 @@ impl DataItem {
             Column::new(16.0, Offset::Start, Size::Fill, Padding::default(), None),
             Text::new(theme, label, TextSize::H5, TextStyle::Heading, Align::Left, None).fit(),
             secondary.map(|text| {
-                Text::new(theme, text, TextSize::Md, TextStyle::Primary, Align::Left, None).links()
+                Text::linked(theme, text, TextSize::Md, TextStyle::Primary, Align::Left, None, false)
             }),
-            Some(Text::new(
-                theme, description, TextSize::Sm, TextStyle::Secondary, Align::Left, None,
-            ).links()),
+            Some(Text::linked(
+                theme, description, TextSize::Sm, TextStyle::Secondary, Align::Left, None, false,
+            )),
             None,
             None,
             quick_actions.map(|actions| QuickActions::new(theme, Offset::Start, actions)),
         )
     }
 
-    pub fn table(theme: &Theme, label: &str, table: Vec<(String, String)>, quick_actions: Option<Vec<ActionData>>) -> Self {
+    pub fn table(theme: &Theme, label: &str, mut table: ContentChildren, quick_actions: Option<Vec<ActionData>>) -> Self {
+        *table.column() = Column::center(0.0);
         DataItem(
             Column::new(16.0, Offset::Start, Size::Fill, Padding::default(), None),
             Text::new(theme, label, TextSize::H5, TextStyle::Heading, Align::Left, None).fit(),
-            None, None, Some(Table::new(theme, table)), None,
+            None, None, Some(table), None,
             quick_actions.map(|actions| QuickActions::new(theme, Offset::Start, actions)),
         )
     }
 
     /// A labeled list with optional instructions and actions below the rows.
-    pub fn list(theme: &Theme, label: &str, description: Option<&str>, items: Vec<ListItem>, quick_actions: Option<Vec<ActionData>>) -> Self {
+    pub fn list(theme: &Theme, label: &str, description: Option<&str>, items: ContentChildren, quick_actions: Option<Vec<ActionData>>) -> Self {
         DataItem(
             Column::new(16.0, Offset::Start, Size::Fill, Padding::default(), None),
             Text::new(theme, label, TextSize::H5, TextStyle::Heading, Align::Left, None).fit(),
@@ -56,33 +58,15 @@ impl DataItem {
                 Text::new(theme, text, TextSize::Sm, TextStyle::Secondary, Align::Left, None)
             }),
             None,
-            None,
+            (!items.is_empty()).then(|| ListItemGroup::new(theme, None, items, true)),
             quick_actions.filter(|actions| !actions.is_empty())
                 .map(|actions| QuickActions::new(theme, Offset::Start, actions)),
         )
-        .with_list_items(theme, items)
-    }
-
-    /// Add interactive rows before the actions of a text, table, or list data item.
-    pub fn with_list_items(mut self, theme: &Theme, items: Vec<ListItem>) -> Self {
-        self.5 = (!items.is_empty()).then(|| ListItemGroup::new(theme, None, items, true));
-        self
     }
 }
 
 #[derive(Debug, Component, Clone)]
-struct Table(Column, Vec<Tabular>);
-impl Table {
-    pub fn new(theme: &Theme, items: Vec<(String, String)>) -> Self {
-        Table(
-            Column::center(0.0),
-            items.iter().map(|(name, data)| Tabular::new(theme, name, data)).collect(),
-        )
-    }
-}
-
-#[derive(Debug, Component, Clone)]
-struct Tabular(Row, Text, Text);
+pub struct Tabular(Row, Text, Text);
 impl Tabular {
     pub fn new(theme: &Theme, name: &str, data: &str) -> Self {
         Tabular(

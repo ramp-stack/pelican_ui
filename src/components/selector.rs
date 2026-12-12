@@ -1,13 +1,13 @@
 //! One searchable list selector for contacts and application-owned item keys.
 use prism::drawable::text::Align;
-use prism::drawable::Component;
+use prism::drawable::{Component, Drawable};
 use prism::events::{DynEvent, OnEvent, on_event};
+use ptsd::content::{ContentBuilder, ContentChildren};
 use ptsd::layout::{Column, Offset, Stack, Wrap};
 use uuid::Uuid;
 pub use ptsd::selection::{SelectorItem, SelectionChange, SelectionEvent};
 
-use std::collections::HashMap;
-use std::rc::Rc;
+use std::{ops::Range, rc::Rc};
 
 use crate::{Context, Callback};
 use crate::components::{TextInput, TextInputEvent};
@@ -29,6 +29,7 @@ pub struct Selector {
     id: Uuid,
     label: String,
     items: Vec<(SelectorItem, String)>,
+    selected: Vec<String>,
     limit: usize,
     actions: Vec<Rc<dyn SelectorAction>>,
     chip_subtitles: bool,
@@ -43,6 +44,7 @@ impl Selector {
             id: Uuid::new_v4(),
             label: label.into(),
             items: items.into_iter().map(|(item, key)| (item.into(), key)).collect(),
+            selected: vec![],
             limit: usize::MAX,
             actions: vec![],
             chip_subtitles: false,
@@ -50,8 +52,11 @@ impl Selector {
         }
     }
 
-    pub fn from_parts(id: Uuid, label: String, items: Vec<(SelectorItem, String)>, limit: usize, chip_subtitles: bool, sort_by_title: bool) -> Self {
-        Self { id, label, items, limit, actions: vec![], chip_subtitles, sort_by_title }
+    pub fn from_parts(
+        id: Uuid, label: String, items: Vec<(SelectorItem, String)>, selected: Vec<String>,
+        limit: usize, chip_subtitles: bool, sort_by_title: bool,
+    ) -> Self {
+        Selector {id, label, items, selected, limit, actions: vec![], chip_subtitles, sort_by_title}
     }
 
     pub fn with_limit(mut self, limit: usize) -> Self {self.limit = limit; self}
@@ -77,7 +82,7 @@ pub struct SelectionInput {
     input: TextInput,
     actions: Option<QuickActions>,
     pills: Pills,
-    rows: Rows,
+    rows: ContentChildren,
     status: Option<Text>,
     #[skip] selector: Selector,
     #[skip] selection: Selection,
@@ -95,23 +100,22 @@ impl SelectionInput {
         selector.items.retain(|(_, key)| !key.is_empty() && seen.insert(key.clone()));
         let actions =
             (!actions.is_empty()).then(|| QuickActions::new(theme, Offset::Start, actions));
-        let mut result = Self {
+        let selection = Selection::new(&selector);
+        SelectionInput {
             layout: Column::start(12.0),
             input: TextInput::new(
                 theme, selector.id, None, None,
                 Some(&format!("Search {}...", selector.label.to_lowercase())), None, None,
             ),
             actions,
-            pills: Pills(Wrap::start(8.0, 8.0), vec![], vec![]),
-            rows: Rows(Column::default(), vec![], vec![]),
+            pills: Pills::new(theme, &selector, &selection.selected),
+            rows: SelectionInput::rows(theme, &selector, &selection.selected, ""),
             status: None,
-            selection: Selection { selected: vec![], limit: selector.limit },
+            selection,
             selector,
             theme: theme.clone(),
             form: None,
-        };
-        result.refresh(None);
-        result
+        }
     }
 
     pub fn with_actions(theme: &Theme, mut selector: Selector, actions: Vec<ActionData>) -> Self {
@@ -119,81 +123,57 @@ impl SelectionInput {
         selector.items.retain(|(_, key)| !key.is_empty() && seen.insert(key.clone()));
         let actions =
             (!actions.is_empty()).then(|| QuickActions::new(theme, Offset::Start, actions));
-        let mut result = Self {
+        let selection = Selection::new(&selector);
+        SelectionInput {
             layout: Column::start(12.0),
             input: TextInput::new(
                 theme, selector.id, None, None,
                 Some(&format!("Search {}...", selector.label.to_lowercase())), None, None,
             ),
             actions,
-            pills: Pills(Wrap::start(8.0, 8.0), vec![], vec![]),
-            rows: Rows(Column::default(), vec![], vec![]),
+            pills: Pills::new(theme, &selector, &selection.selected),
+            rows: SelectionInput::rows(theme, &selector, &selection.selected, ""),
             status: None,
-            selection: Selection { selected: vec![], limit: selector.limit },
+            selection,
             selector,
             theme: theme.clone(),
             form: None,
-        };
-        result.refresh(None);
-        result
+        }
     }
 
     pub fn results(&self) -> Vec<String> {self.selection.selected.clone()}
 
-    pub fn refresh(&mut self, changed: Option<&str>) {
-        let mut pills = self.pills.take_unchanged(changed);
-        (self.pills.2, self.pills.1) = self.selection.selected.iter()
-            .filter_map(|key| {
-                if let Some(pill) = pills.remove(key) {return Some((key.clone(), pill));}
-                let (item, _) = self.selector.items.iter().find(|(_, id)| id == key)?;
-                let (title, subtitle) = (item.title.as_str(), item.subtitle.as_str());
-                let label = if self.selector.chip_subtitles && !subtitle.is_empty() {
-                    format!("{title} · {subtitle}")
-                } else {title.to_owned()};
-                let event = SelectionEvent(self.selector.id, SelectionChange::Toggle(key.clone()));
-                let pill = SecondaryButton::medium(
-                    &self.theme, Icons::Close, &label, None, Stack::default(),
-                    move |ctx, _| ctx.emit(event.clone()),
-                );
-                Some((key.clone(), pill))
-            })
-            .unzip();
-        self.refresh_rows(&self.input.value(), changed);
-    }
-
-    pub fn refresh_rows(&mut self, query: &str, changed: Option<&str>) {
-        let mut rows = self.rows.take_unchanged(changed);
-        if self.selection.selected.len() >= self.selector.limit {
-            self.set_status(
-                (self.selector.limit > 1)
-                    .then(|| format!("Choose up to {} items.", self.selector.limit)),
-            );
-            return;
-        }
-        let mut items: Vec<_> = self.selector.items.iter()
-            .filter(|(_, key)| !self.selection.selected.contains(key))
-            .filter(|(item, _)| {
-                let (title, subtitle) = (item.title.as_str(), item.subtitle.as_str());
-                query.to_lowercase().split_whitespace().all(|term| {
-                    title.to_lowercase().contains(term) || subtitle.to_lowercase().contains(term)
-                })
-            })
-            .collect();
-        if self.selector.sort_by_title {
+    pub fn rows(theme: &Theme, selector: &Selector, selected: &[String], query: &str) -> ContentChildren {
+        let query = query.to_lowercase();
+        let mut items = selector.items.iter()
+            .filter(|(_, key)| selected.len() < selector.limit && !selected.contains(key))
+            .filter(|(item, _)| query.split_whitespace().all(|term| {
+                item.title.to_lowercase().contains(term) || item.subtitle.to_lowercase().contains(term)
+            })).collect::<Vec<_>>();
+        if selector.sort_by_title {
             items.sort_by_cached_key(|(item, key)| (item.title.to_lowercase(), key.clone()));
         }
-        (self.rows.2, self.rows.1) = items.into_iter()
-            .map(|(item, key)| {
-                if let Some(row) = rows.remove(key) {return (key.clone(), row);}
-                let event = SelectionEvent(self.selector.id, SelectionChange::Toggle(key.clone()));
+        let builders = items.into_iter().map(|(item, key)| {
+            let theme = theme.clone();
+            let item = item.clone();
+            let event = SelectionEvent(selector.id, SelectionChange::Toggle(key.clone()));
+            Box::new(move |_: &mut Context, _: Range<usize>| {
+                let event = event.clone();
                 let callback: Box<dyn Callback> =
                     Box::new(move |ctx: &mut Context, _: &Theme| ctx.emit(event.clone()));
-                (key.clone(), Row::selection(item, &self.theme, callback))
-            })
-            .unzip();
-        let status = if self.selector.items.is_empty() {
-            Some("No items available.".into())
-        } else if self.rows.1.is_empty() && !query.trim().is_empty() {
+                vec![Box::new(Row::selection(&item, &theme, callback)) as Box<dyn Drawable>]
+            }) as Box<dyn ContentBuilder>
+        }).collect();
+        ContentChildren::recycled(builders, Column::default())
+    }
+
+    pub fn refresh_rows(&mut self, ctx: &mut Context, query: &str, retain: bool) {
+        let mut rows = SelectionInput::rows(&self.theme, &self.selector, &self.selection.selected, query);
+        if retain {Component::retain(&mut rows, ctx, &self.rows);}
+        self.rows = rows;
+        let status = if self.selection.selected.len() >= self.selector.limit && self.selector.limit > 1 {
+            Some(format!("Choose up to {} items.", self.selector.limit))
+        } else if !self.selector.items.is_empty() && self.rows.is_empty() && !query.trim().is_empty() {
             Some("No matching items.".into())
         } else {None};
         self.set_status(status);
@@ -230,19 +210,20 @@ impl SelectionInput {
         }
     }
 
-    pub fn refresh_form(&mut self, ctx: &mut Context, changed: &str) {
-        self.refresh(Some(changed));
+    pub fn refresh_form(&mut self, ctx: &mut Context) {
+        self.pills = Pills::new(&self.theme, &self.selector, &self.selection.selected);
+        self.refresh_rows(ctx, &self.input.value(), true);
         if let Some(form) = self.form {ctx.emit(FormEvent::Refresh(form));}
     }
 }
 #[on_event]
 impl OnEvent<TextInputEvent> for SelectionInput {
-    fn on(&mut self, _: &mut Context, event: TextInputEvent) -> Vec<Box<dyn DynEvent>> {
+    fn on(&mut self, ctx: &mut Context, event: TextInputEvent) -> Vec<Box<dyn DynEvent>> {
         // The child applies the event afterward. Keep that text input, focus and cursor intact.
         if let TextInputEvent::Changed { id, value } | TextInputEvent::Set { id, value } = &event
             && *id == self.selector.id
         {
-            self.refresh_rows(value, None);
+            self.refresh_rows(ctx, value, false);
         }
         prism::events![event]
     }
@@ -251,7 +232,7 @@ impl OnEvent<TextInputEvent> for SelectionInput {
 impl OnEvent<SelectionEvent> for SelectionInput {
     fn on(&mut self, ctx: &mut Context, event: SelectionEvent) -> Vec<Box<dyn DynEvent>> {
         if event.0 != self.selector.id {return prism::events![event];}
-        if let Some(changed) = self.change(event.1) {self.refresh_form(ctx, &changed);}
+        if self.change(event.1).is_some() {self.refresh_form(ctx);}
         vec![]
     }
 }
@@ -269,6 +250,16 @@ struct Selection {
     limit: usize,
 }
 impl Selection {
+    pub fn new(selector: &Selector) -> Self {
+        let mut seen = std::collections::HashSet::new();
+        assert!(selector.selected.len() <= selector.limit, "Selector preset exceeds its limit");
+        for key in &selector.selected {
+            assert!(seen.insert(key), "Duplicate selector preset: {key}");
+            assert!(selector.items.iter().any(|(_, item)| item == key), "Unknown selector preset: {key}");
+        }
+        Selection {selected: selector.selected.clone(), limit: selector.limit}
+    }
+
     pub fn select(&mut self, key: &str) -> bool {
         if self.selected.len() >= self.limit || self.selected.iter().any(|value| value == key) {
             return false;
@@ -286,21 +277,20 @@ impl Selection {
 }
 
 #[derive(Clone, Debug, Component)]
-struct Pills(Wrap, Vec<SecondaryButton>, #[skip] Vec<String>);
+struct Pills(Wrap, Vec<SecondaryButton>);
 impl Pills {
-    pub fn take_unchanged(&mut self, changed: Option<&str>) -> HashMap<String, SecondaryButton> {
-        std::mem::take(&mut self.2).into_iter().zip(std::mem::take(&mut self.1))
-            .filter(|(key, _)| Some(key.as_str()) != changed)
-            .collect()
-    }
-}
-
-#[derive(Clone, Debug, Component)]
-struct Rows(Column, Vec<Row>, #[skip] Vec<String>);
-impl Rows {
-    pub fn take_unchanged(&mut self, changed: Option<&str>) -> HashMap<String, Row> {
-        std::mem::take(&mut self.2).into_iter().zip(std::mem::take(&mut self.1))
-            .filter(|(key, _)| Some(key.as_str()) != changed)
-            .collect()
+    pub fn new(theme: &Theme, selector: &Selector, selected: &[String]) -> Self {
+        let pills = selected.iter().filter_map(|key| {
+            let (item, _) = selector.items.iter().find(|(_, id)| id == key)?;
+            let label = if selector.chip_subtitles && !item.subtitle.is_empty() {
+                format!("{} · {}", item.title, item.subtitle)
+            } else {item.title.clone()};
+            let event = SelectionEvent(selector.id, SelectionChange::Toggle(key.clone()));
+            Some(SecondaryButton::medium(
+                theme, Icons::Close, &label, None, Stack::default(),
+                move |ctx, _| ctx.emit(event.clone()),
+            ))
+        }).collect();
+        Pills(Wrap::start(8.0, 8.0), pills)
     }
 }
