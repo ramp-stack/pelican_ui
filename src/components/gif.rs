@@ -12,7 +12,6 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::Task;
 use crate::theme::{Theme, Color};
 use crate::components::{Rectangle, images::MaskedImage};
 

@@ -8,7 +8,7 @@ use ptsd::interfaces::{ShowKeyboard, CustomKeyboardVisibilityChanged};
 use ptsd::interactions;
 use uuid::Uuid;
 use prism::hardware::Data;
-pub use ptsd::input::MessageBarEvent;
+pub use ptsd::input::{ComposerDraft, MessageBarEvent};
 
 use std::any::Any;
 use std::time::{Duration, Instant};
@@ -17,19 +17,11 @@ use std::collections::VecDeque;
 use crate::theme::{self, Theme, Icons, Variant, ButtonColorScheme};
 use crate::components::{
     TextInput, TextInputEvent, AttachButton, SubmitFn, ValidFn, AttachmentEvent, SendEvent, Photo,
-    Sticker, Gif, MaskedImage, GifPlayer,
+    Sticker, Gif, MaskedImage, GifPlayer, Rectangle,
 };
 use crate::components::button::{GhostIconButton, IconButton, ButtonSize, ButtonStyle};
 use crate::Task;
 use crate::interface::system::{Panel, Panels};
-
-#[derive(Debug, Clone)]
-pub struct MessageDraft {
-    pub id: Uuid,
-    pub text: String,
-    pub attachments: Vec<(Uuid, SendEvent)>,
-    pub preparing: bool,
-}
 
 #[derive(Debug, Clone)]
 pub struct MessageBar(MessageBarContent);
@@ -50,10 +42,10 @@ impl MessageBar {
 
     pub fn field(&mut self) -> &mut TextInput {&mut self.0.field}
 
-    pub fn draft(&self) -> MessageDraft {
-        MessageDraft {
+    pub fn draft(&self) -> ComposerDraft {
+        ComposerDraft {
             id: self.0.field.id(), text: self.0.field.value(),
-            attachments: self.0.drafts.clone(), preparing: !self.0.pasting.is_empty(),
+            attachments: self.0.drafts.clone(), preparing: self.0.preparing() > 0,
         }
     }
 
@@ -69,8 +61,8 @@ impl MessageBar {
 
     /// Commit only the text and attachments that the caller approved. Edits made
     /// during an asynchronous check stay in the composer for a fresh submission.
-    pub fn commit(&mut self, ctx: &mut Context, approved: &MessageDraft) -> bool {
-        let matches = !approved.preparing && self.0.pasting.is_empty()
+    pub fn commit(&mut self, ctx: &mut Context, approved: &ComposerDraft) -> bool {
+        let matches = !approved.preparing && self.0.preparing() == 0
             && approved.id == self.0.field.id() && approved.text == self.0.field.value()
             && approved.attachments.iter().map(|(id, _)| id)
                 .eq(self.0.drafts.iter().map(|(id, _)| id));
@@ -104,7 +96,9 @@ impl Drawable for MessageBar {
         self.0.draw(layout, offset, bound)
     }
     fn event(&mut self, ctx: &mut Context, layout: &LayoutTree, event: Box<dyn DynEvent>) {
+        let preparing = self.0.preparing();
         for event in self.0.on_event(ctx, layout, event) {self.0.event(ctx, layout, event);}
+        if self.0.preparing() != preparing {self.0.refresh_drafts(ctx);}
     }
 
     fn retain(&mut self, ctx: &mut Context, old: &dyn Drawable) {
@@ -120,6 +114,7 @@ impl Drawable for MessageBar {
         self.0.submission_pending = old.0.submission_pending;
         self.0.drafts = old.0.drafts.clone();
         self.0.pasting = old.0.pasting.clone();
+        self.0.toolbar.inner().attach = old.0.toolbar.inner_ref().attach.clone();
         self.0.panels = old.0.panels.clone();
         self.0.refresh_drafts(ctx);
         self.0.refresh_panels(ctx);
@@ -313,7 +308,15 @@ impl MessageBarContent {
         let previews: Vec<Box<dyn Drawable>> = self.drafts.iter()
             .map(|(id, attachment)| {
                 Box::new(DraftPreview::new(&self.theme, *id, attachment)) as Box<dyn Drawable>
-            })
+            }).chain((0..self.preparing()).map(|_| {
+                Box::new(Bin(
+                    Stack::new(
+                        Offset::Center, Offset::Center, Size::Static(96.0), Size::Static(96.0),
+                        Padding::default(),
+                    ),
+                    Rectangle::new(self.theme.colors().get(ptsd::Background::Secondary), 8.0, None),
+                )) as Box<dyn Drawable>
+            }))
             .collect();
         let preview = (!previews.is_empty()).then(|| {
             Box::new(Bin(
@@ -329,10 +332,15 @@ impl MessageBarContent {
         self.refresh_submission(ctx);
     }
 
+    pub fn preparing(&self) -> usize {
+        self.pasting.len() + self.toolbar.inner_ref().attach.pending()
+    }
+
     fn refresh_submission(&mut self, ctx: &mut Context) {
+        let ready = self.preparing() == 0 && !self.submission_pending;
         self.field.additional_value(ctx, !self.drafts.is_empty());
-        self.field.submit_on_enter(self.drafts.is_empty() && self.pasting.is_empty() && !self.submission_pending);
-        self.field.submit_enabled(ctx, self.pasting.is_empty() && !self.submission_pending);
+        self.field.submit_on_enter(self.drafts.is_empty() && ready);
+        self.field.submit_enabled(ctx, ready);
     }
 
     pub fn paste(&mut self, ctx: &mut Context) {
@@ -373,7 +381,7 @@ impl MessageBarContent {
     }
 
     pub fn submit(&mut self, ctx: &mut Context) -> bool {
-        if self.submission_pending || !self.pasting.is_empty() {return false;}
+        if self.submission_pending || self.preparing() > 0 {return false;}
         if !self.attachments {
             let mut text = self.field.value();
             if self.valid.validate(ctx, &mut text) {return false;}
@@ -647,6 +655,14 @@ impl OnChange<bool> for MessageBarContent {
         self.refresh_panels(ctx);
         self.refresh_toolbar(ctx);
         if self.keyboard_handoff.is_some() {self.handoff_frame.reset(Duration::from_millis(16));}
+    }
+}
+#[on_change(Drawable::changed(&mut self.toolbar))]
+impl OnChange<ListenCallback> for MessageBarContent {
+    fn on_change(&mut self, ctx: &mut Context, callback: ListenCallback) {
+        let preparing = self.preparing();
+        callback(&mut self.toolbar, ctx);
+        if self.preparing() != preparing {self.refresh_drafts(ctx);}
     }
 }
 #[on_change(Drawable::changed(&mut self.panels))]

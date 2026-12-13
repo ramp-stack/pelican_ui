@@ -1,11 +1,16 @@
 use prism::drawable::{Area, Component, Drawable, Layout, LayoutTree, Rect, Instruction, Item};
 use prism::drawable::shape::Variant;
 use prism::drawable::Svg;
-use prism::events::{DynEvent, MouseButton, MouseEvent, MouseState, WindowEvent};
+use prism::events::{
+    ChildEvent, DynEvent, ListenCallback, ListenFuture, MouseButton, MouseEvent, MouseState, WindowEvent,
+};
+use prism::hardware::Player;
 use media::Image;
 use ptsd::events::Press;
 use ptsd::layout::{Stack, Offset, Size, Padding};
 use uuid::Uuid;
+
+use std::any::Any;
 
 use crate::Context;
 use crate::components::Photo;
@@ -100,50 +105,68 @@ impl<D: Drawable + Clone> Drawable for MaskedImage<D> {
     }
 }
 
-/// A fitted photo viewport with bounded zoom and drag; camera previews keep a centered crop.
+/// A fitted photo or video viewport with bounded zoom and drag; camera previews stay centered.
 #[derive(Debug)]
-pub struct FittedPhoto {
-    image: Option<Image>,
+pub struct MediaViewport {
+    media: Option<Box<dyn Drawable>>,
+    dimensions: (u32, u32),
     centered: bool,
     enabled: bool,
     scale: f32,
     offset: (f32, f32),
     drag: Option<(f32, f32)>,
     press: Option<Uuid>,
-    // Keep the starting photo-space anchor and unclamped scale until the pinch ends.
+    // Keep the starting media-space anchor and unclamped scale until the pinch ends.
     pinch: Option<((f32, f32), f64)>,
 }
-impl Clone for FittedPhoto {
+impl Clone for MediaViewport {
     fn clone(&self) -> Self {
-        FittedPhoto {
-            image: self.image.clone(), centered: self.centered, enabled: self.enabled,
+        MediaViewport {
+            media: self.media.clone(), dimensions: self.dimensions,
+            centered: self.centered, enabled: self.enabled,
             scale: self.scale, offset: self.offset, drag: None, press: None, pinch: None,
         }
     }
 }
-impl FittedPhoto {
+impl MediaViewport {
     pub fn new(photo: &Photo) -> Self {
-        FittedPhoto {
-            image: Some(photo.image()), centered: false, enabled: true, scale: 1.0,
+        MediaViewport {
+            media: Some(Box::new(photo.image())), dimensions: photo.size(),
+            centered: false, enabled: true, scale: 1.0,
             offset: (0.0, 0.0), drag: None, press: None, pinch: None,
         }
     }
 
     pub fn camera(disabled: bool) -> Self {
-        FittedPhoto {
-            image: None, centered: true, enabled: !disabled, scale: 1.0,
+        MediaViewport {
+            media: None, dimensions: (1, 1), centered: true, enabled: !disabled, scale: 1.0,
             offset: (0.0, 0.0), drag: None, press: None, pinch: None,
         }
     }
 
+    pub fn player(player: Player, dimensions: (u32, u32)) -> Self {
+        MediaViewport {
+            media: Some(Box::new(player)), dimensions, centered: false, enabled: true, scale: 1.0,
+            offset: (0.0, 0.0), drag: None, press: None, pinch: None,
+        }
+    }
+
+    pub fn set_player(&mut self, player: Player, dimensions: (u32, u32)) {
+        self.media = Some(Box::new(player));
+        self.dimensions = dimensions;
+    }
+
     pub fn zoom(&self) -> f32 {self.scale}
-    pub fn preview(&mut self, image: Image) {self.image = Some(image);}
+    pub fn preview(&mut self, image: Image) {
+        self.dimensions = image.dimensions;
+        self.media = Some(Box::new(image));
+    }
     pub fn disable(&mut self, disabled: bool) {
         self.enabled = !disabled;
         if disabled {self.drag = None; self.press = None; self.pinch = None;}
     }
     pub fn reset(&mut self) {
-        self.image = None;
+        self.media = None;
         self.scale = 1.0;
         self.offset = (0.0, 0.0);
         self.drag = None;
@@ -153,8 +176,7 @@ impl FittedPhoto {
     }
 
     pub fn fitted(&self, available: (f32, f32)) -> Area {
-        let dimensions = self.image.as_ref().map_or((1, 1), |image| image.dimensions);
-        let mut fit = AspectFit::new(dimensions);
+        let mut fit = AspectFit::new(self.dimensions);
         fit.request_width(vec![(0.0, f32::MAX)]);
         fit.layout(available)[0]
     }
@@ -191,7 +213,7 @@ impl FittedPhoto {
         self.pan((0.0, 0.0), available);
     }
 }
-impl Drawable for FittedPhoto {
+impl Drawable for MediaViewport {
     fn request_width(&mut self) -> (f32, f32) {(0.0, f32::MAX)}
     fn request_height(&mut self, _: f32) -> (f32, f32) {(0.0, f32::MAX)}
     fn layout(&mut self, size: (f32, f32)) -> LayoutTree {
@@ -199,7 +221,7 @@ impl Drawable for FittedPhoto {
         LayoutTree(size, vec![])
     }
     fn draw(&self, layout: &LayoutTree, offset: (f32, f32), bound: Rect) -> Vec<Instruction> {
-        let Some(image) = &self.image else {return vec![];};
+        let Some(media) = &self.media else {return vec![];};
         let fitted = self.fitted(layout.0);
         let clip = if self.centered {fitted} else {Area {offset: (0.0, 0.0), size: layout.0}};
         let left = bound.0.max(offset.0 + clip.offset.0);
@@ -215,7 +237,7 @@ impl Drawable for FittedPhoto {
             offset.0 + (layout.0.0 - size.0) / 2.0 + self.offset.0,
             offset.1 + (layout.0.1 - size.1) / 2.0 + self.offset.1,
         );
-        image.draw(&LayoutTree(size, vec![]), origin, bound)
+        media.draw(&LayoutTree(size, vec![]), origin, bound)
     }
     fn event(&mut self, ctx: &mut Context, layout: &LayoutTree, event: Box<dyn DynEvent>) {
         if let Some(WindowEvent::Focused(false) | WindowEvent::Resized(_)) = event.downcast_ref() {
@@ -223,7 +245,7 @@ impl Drawable for FittedPhoto {
             self.press = None;
             self.pinch = None;
         }
-        if !self.enabled || self.image.is_none() {return;}
+        if !self.enabled || self.media.is_none() {return;}
         if let Some(press) = event.downcast_ref::<Press>() {
             match *press {
                 Press::Pending {id, position: Some(position)} if !self.centered && self.scale > 1.0 => {
@@ -238,7 +260,10 @@ impl Drawable for FittedPhoto {
                 _ => {},
             }
         }
-        let Some(mouse) = event.downcast_ref::<MouseEvent>() else {return;};
+        let Some(mouse) = event.downcast_ref::<MouseEvent>() else {
+            self.media.as_mut().unwrap().event(ctx, layout, event);
+            return;
+        };
         match (mouse.state, mouse.position) {
             (MouseState::ZoomStarted, position) => {
                 self.pinch = position.map(|position| (
@@ -268,8 +293,28 @@ impl Drawable for FittedPhoto {
                 self.drag = None;
                 self.press = None;
             }
-            _ => {},
+            _ => {
+                let fitted = self.fitted(layout.0);
+                let mut output = None;
+                event.pass_dyn(ctx, &mut [ChildEvent {area: &fitted, event: &mut output}]);
+                if let Some(event) = output {
+                    self.media.as_mut().unwrap().event(ctx, &LayoutTree(fitted.size, vec![]), event);
+                }
+            }
         }
+    }
+
+    fn changed(&mut self) -> ListenFuture<'_> {
+        Box::pin(async move {
+            let callback = match &mut self.media {
+                Some(media) => media.as_mut().changed().await,
+                None => std::future::pending().await,
+            };
+            Box::new(move |target: &mut dyn Any, ctx: &mut Context| {
+                let target = target.downcast_mut::<MediaViewport>().unwrap();
+                callback(target.media.as_mut().unwrap().as_mut().as_any_mut(), ctx);
+            }) as ListenCallback
+        })
     }
 }
 

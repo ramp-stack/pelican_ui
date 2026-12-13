@@ -48,7 +48,7 @@ This opinionated approach allows applications to maintain a consistent design an
 available area, while the header and optional footer overlay it on translucent backgrounds.
 Use `FullScreen::without_footer(theme, header, content)` for a photo or a media component
 that already provides controls, or `FullScreen::new(theme, header, content, footer)` for
-separate footer content. `FittedPhoto`, `PlaybackView`, and `CameraView` supply media content
+separate footer content. `MediaViewport`, `PlaybackView`, and `CameraView` supply media content
 without constructing their own pages or headers.
 
 The root `Interface` sets Prism's full-window background to the theme's `Background::Primary`.

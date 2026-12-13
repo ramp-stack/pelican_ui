@@ -2,7 +2,8 @@
 //! Applications own media lifecycles and supply callbacks for user actions.
 use prism::drawable::{Component, Drawable, Instruction, LayoutTree, Rect, text::Align};
 use prism::events::{
-    MouseButton, MouseEvent, MouseState, on_event, OnEvent, DynEvent, ListenCallback, ListenFuture,
+    MouseButton, MouseEvent, MouseState, WindowEvent, on_event, OnEvent,
+    DynEvent, ListenCallback, ListenFuture,
 };
 use prism::hardware::{Image, Player};
 use ptsd::{emitters, events};
@@ -17,11 +18,10 @@ use std::{
 
 use crate::{Context, Callback, colors};
 use crate::theme::{Theme, Icons, Color};
-use crate::components::{FittedPhoto, Photo, Icon, Rectangle, Circle};
+use crate::components::{MediaViewport, Photo, Icon, Rectangle, Circle};
 use crate::components::text::{Text, TextSize, TextStyle};
 use crate::components::button::GhostIconButton;
 use crate::interface::general::FullScreenOverlay;
-use crate::components::AspectFit as Fit;
 
 crate::closure_trait!(PlaybackCallback, FnMut(&mut Context, PlaybackAction));
 
@@ -88,7 +88,7 @@ impl PlaybackView {
                 Offset::Center, Offset::End, Size::Fill, Size::Fill, Padding::default(),
             ),
             VideoScreen(ScreenBody(
-                Stack::fill(), Box::new(Bin(Fit::new(poster.size()), poster.image())),
+                Stack::fill(), MediaViewport::new(poster),
                 MediaBadge::from_badge(theme, badge),
             )),
             FullScreenOverlay::new(theme, Controls::new(theme, playing, position, duration, progress, on_action)),
@@ -103,14 +103,16 @@ impl PlaybackView {
             Stack::new(
                 Offset::Center, Offset::End, Size::Fill, Size::Fill, Padding::default(),
             ),
-            VideoScreen(ScreenBody(Stack::fill(), Box::new(Bin(Fit::new(size), player)), MediaBadge::from_badge(theme, badge))),
+            VideoScreen(ScreenBody(
+                Stack::fill(), MediaViewport::player(player, size), MediaBadge::from_badge(theme, badge),
+            )),
             FullScreenOverlay::new(theme, Controls::new(theme, playing, position, duration, progress, on_action)),
         )
     }
     pub fn set_player(&mut self, player: Player, size: (u32, u32)) {
-        self.1.0.1 = Box::new(Bin(Fit::new(size), player));
+        self.1.0.1.set_player(player, size);
     }
-    pub fn progress(&mut self, value: f32) {self.2.content.scrubber.value = value;}
+    pub fn progress(&mut self, value: f32) {self.2.content.scrubber.1.1.value = value;}
     pub fn badge(&mut self, theme: &Theme, badge: PlaybackBadge) {
         self.1.0.2 = MediaBadge::from_badge(theme, badge);
     }
@@ -129,7 +131,7 @@ impl PlaybackView {
 #[derive(Debug, Clone, Component)]
 pub struct CameraView {
     layout: Stack,
-    preview: FittedPhoto,
+    preview: MediaViewport,
     controls: FullScreenOverlay<CaptureControls>,
     #[skip] on_capture: Box<dyn Callback>,
 }
@@ -139,7 +141,7 @@ impl CameraView {
             layout: Stack::new(
                 Offset::Center, Offset::End, Size::Fill, Size::Fill, Padding::default(),
             ),
-            preview: FittedPhoto::camera(disabled),
+            preview: MediaViewport::camera(disabled),
             controls: FullScreenOverlay::new(
                 theme,
                 CaptureControls {
@@ -184,8 +186,13 @@ impl Drawable for VideoScreen {
         self.0.draw(layout, offset, bound)
     }
     fn event(&mut self, ctx: &mut Context, layout: &LayoutTree, event: Box<dyn DynEvent>) {
+        // Navigation and state updates can arrive before the screen has a layout.
+        let Some((_, player_layout)) = layout.1.first() else {
+            self.0.event(ctx, layout, event);
+            return;
+        };
         // MediaBadges are visual; pointer input belongs to the fitted player.
-        self.0.1.event(ctx, &layout.1[0].1, event);
+        self.0.1.event(ctx, player_layout, event);
     }
     fn changed(&mut self) -> ListenFuture<'_> {
         Box::pin(async move {
@@ -198,14 +205,14 @@ impl Drawable for VideoScreen {
 }
 
 #[derive(Debug, Component, Clone)]
-struct ScreenBody(Stack, Box<dyn Drawable>, Option<MediaBadge>);
+struct ScreenBody(Stack, MediaViewport, Option<MediaBadge>);
 
 #[derive(Debug, Component, Clone)]
 struct Controls {
     layout: Row,
     toggle: emitters::Button<Bin<Stack, Toggle>>,
     position: Bin<Stack, Text>,
-    scrubber: Bin<Stack, Scrubber>,
+    scrubber: Bin<Stack, emitters::Slider<Scrubber>>,
     duration: Bin<Stack, Text>,
 }
 impl Controls {
@@ -234,7 +241,7 @@ impl Controls {
                     Offset::Center, Offset::Center, Size::Fit, Size::Fill,
                     Padding(6.0, 4.0, 6.0, 16.0),
                 ),
-                Scrubber::new(theme, progress, on_action),
+                emitters::Slider::new(Scrubber::new(theme, progress, on_action)),
             ),
             duration: Bin(
                 Stack::new(
@@ -320,6 +327,13 @@ impl Scrubber {
             on_action,
         }
     }
+
+    pub fn finish(&mut self, ctx: &mut Context) {
+        if self.dragging {
+            self.dragging = false;
+            (self.on_action)(ctx, PlaybackAction::Scrub(self.layout.value, ScrubPhase::End));
+        }
+    }
 }
 impl Deref for Scrubber {
     type Target = SliderLayout;
@@ -329,29 +343,44 @@ impl DerefMut for Scrubber {
     fn deref_mut(&mut self) -> &mut Self::Target {&mut self.layout}
 }
 #[on_event]
+impl OnEvent<events::Slider> for Scrubber {
+    fn on(&mut self, ctx: &mut Context, event: events::Slider) -> Vec<Box<dyn DynEvent>> {
+        let (x, phase) = match event {
+            events::Slider::Start(x) => {
+                self.dragging = true;
+                (x, ScrubPhase::Start)
+            }
+            events::Slider::Moved(x) => (x, ScrubPhase::Move),
+        };
+        self.value = self.layout.position(x).clamp(0.0, 1.0);
+        (self.on_action)(ctx, PlaybackAction::Scrub(self.layout.value, phase));
+        vec![]
+    }
+}
+#[on_event]
 impl OnEvent<MouseEvent> for Scrubber {
     fn on(&mut self, ctx: &mut Context, event: MouseEvent) -> Vec<Box<dyn DynEvent>> {
-        let phase = match (event.state, event.position) {
-            (MouseState::Pressed(MouseButton::Left), Some(_)) => {
-                self.dragging = true;
-                Some(ScrubPhase::Start)
-            }
-            (MouseState::Moved | MouseState::Scroll(..), Some(_)) if self.dragging => {
-                Some(ScrubPhase::Move)
-            }
-            (MouseState::Released(MouseButton::Left), _) if self.dragging => {
-                self.dragging = false;
-                Some(ScrubPhase::End)
-            }
-            _ => None,
-        };
-        if let Some(phase) = phase {
-            if let Some((x, _)) = event.position {
+        if matches!(event.state, MouseState::Released(MouseButton::Left) | MouseState::ZoomStarted) {
+            if self.dragging && event.state == MouseState::Released(MouseButton::Left)
+                && let Some((x, _)) = event.position {
                 self.value = self.layout.position(x).clamp(0.0, 1.0);
             }
-            let value = self.value;
-            (self.on_action)(ctx, PlaybackAction::Scrub(value, phase));
+            self.finish(ctx);
         }
+        prism::events![event]
+    }
+}
+#[on_event]
+impl OnEvent<events::Press> for Scrubber {
+    fn on(&mut self, ctx: &mut Context, event: events::Press) -> Vec<Box<dyn DynEvent>> {
+        if matches!(event, events::Press::Cancel(_)) {self.finish(ctx);}
+        prism::events![event]
+    }
+}
+#[on_event]
+impl OnEvent<WindowEvent> for Scrubber {
+    fn on(&mut self, ctx: &mut Context, event: WindowEvent) -> Vec<Box<dyn DynEvent>> {
+        if matches!(event, WindowEvent::Focused(false)) {self.finish(ctx);}
         prism::events![event]
     }
 }

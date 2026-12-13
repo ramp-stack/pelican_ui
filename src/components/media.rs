@@ -152,6 +152,8 @@ pub struct AttachButton {
     #[skip] preparing: VecDeque<Task<Option<SendEvent>>>,
 }
 impl AttachButton {
+    pub fn pending(&self) -> usize {usize::from(self.picked.is_some()) + self.preparing.len()}
+
     pub fn new(theme: &Theme, layout: Stack) -> Self {
         let id = uuid::Uuid::new_v4();
         let button = GhostIconButton::new(
@@ -215,17 +217,14 @@ impl OnChange<prism::hardware::PickResult<Visual>> for AttachButton {
     }
 }
 #[on_change(async {
-    loop {
-        let prepared = match self.preparing.front_mut() {
-            Some(task) => task.next().await,
-            None => std::future::pending().await,
-        };
-        self.preparing.pop_front();
-        if let Some(prepared) = prepared {break prepared}
+    match self.preparing.front_mut() {
+        Some(task) => task.next().await.flatten(),
+        None => std::future::pending().await,
     }
 })]
 impl OnChange<Option<SendEvent>> for AttachButton {
     fn on_change(&mut self, ctx: &mut Context, prepared: Option<SendEvent>) {
+        self.preparing.pop_front();
         if let Some(send) = prepared {ctx.emit(AttachmentEvent(send));}
     }
 }
