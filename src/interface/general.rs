@@ -4,7 +4,7 @@ use prism::events::{MouseEvent, WindowEvent, OnEvent, on_event};
 use prism::drawable::{Drawable, Component};
 use prism::drawable::text::Align;
 use ptsd::display::Bin;
-use ptsd::Value;
+use ptsd::Watch;
 use ptsd::layout::{Column, Stack, Row, Padding, Offset, Size};
 use ptsd::interfaces::{Body, Navigator as PTSDNavigator, ShowKeyboard};
 use ptsd::navigation::{NavigationChanged, NavigationEvent, AppPage};
@@ -223,7 +223,7 @@ impl Header {
         Header::home_with_badge(theme, title, icon, false.into())
     }
 
-    pub fn home_with_badge(theme: &Theme, title: &str, icon: Option<(Icons, Box<dyn Callback>)>, badge: Value<bool>) -> Header {
+    pub fn home_with_badge(theme: &Theme, title: &str, icon: Option<(Icons, Box<dyn Callback>)>, badge: Watch<bool>) -> Header {
         let text =
             Text::new(theme, title, TextSize::H3, TextStyle::Heading, Align::Center, None);
 
@@ -243,7 +243,7 @@ impl Header {
         Header::home_leading_with_badge(theme, title, icon, false.into())
     }
 
-    pub fn home_leading_with_badge(theme: &Theme, title: &str, icon: Option<(Icons, Box<dyn Callback>)>, badge: Value<bool>) -> Header {
+    pub fn home_leading_with_badge(theme: &Theme, title: &str, icon: Option<(Icons, Box<dyn Callback>)>, badge: Watch<bool>) -> Header {
         let text =
             Text::new(theme, title, TextSize::H3, TextStyle::Heading, Align::Center, None);
 
@@ -263,7 +263,7 @@ impl Header {
         Header::stack_with_badge(theme, title, icon, false.into())
     }
 
-    pub fn stack_with_badge(theme: &Theme, title: &str, icon: Option<(Icons, Box<dyn Callback>)>, badge: Value<bool>) -> Header {
+    pub fn stack_with_badge(theme: &Theme, title: &str, icon: Option<(Icons, Box<dyn Callback>)>, badge: Watch<bool>) -> Header {
         let closure = |ctx: &mut Context, _: &Theme| ctx.emit(NavigationEvent::Pop);
         let text =
             Text::new(theme, title, TextSize::H4, TextStyle::Heading, Align::Center, None);
@@ -388,7 +388,7 @@ impl HeaderIcon {
         HeaderIcon::with_badge(theme, icon, padding, false.into())
     }
 
-    pub fn with_badge(theme: &Theme, icon: Option<(Icons, Box<dyn Callback>)>, padding: Padding, badge: Value<bool>) -> HeaderIcon {
+    pub fn with_badge(theme: &Theme, icon: Option<(Icons, Box<dyn Callback>)>, padding: Padding, badge: Watch<bool>) -> HeaderIcon {
         let layout = Stack::new(
             Offset::Center, Offset::Center, Size::Static(48.0), Size::custom(|_| (48.0, f32::MAX)),
             padding,
@@ -519,13 +519,13 @@ impl Bumper {
         }
     }
 
-    pub fn input(theme: &Theme, placeholder: &str, on_submit: impl FnMut(&mut Context, &mut String) + Clone + 'static, valid: impl ValidFn) -> Self {
+    pub fn input(theme: &Theme, placeholder: &str, on_submit: impl ptsd::input::SendFn, valid: impl ValidFn) -> Self {
         Bumper::composer(theme, placeholder, on_submit, valid, true)
     }
 
     pub fn text_input(
         theme: &Theme, placeholder: &str,
-        on_submit: impl FnMut(&mut Context, &mut String) + Clone + 'static, valid: impl ValidFn,
+        on_submit: impl ptsd::input::SendFn, valid: impl ValidFn,
     ) -> Self {
         Bumper::composer(theme, placeholder, on_submit, valid, false)
     }
@@ -610,7 +610,7 @@ impl Bumper {
 
     fn composer(
         theme: &Theme, placeholder: &str,
-        on_submit: impl FnMut(&mut Context, &mut String) + Clone + 'static,
+        on_submit: impl ptsd::input::SendFn,
         valid: impl ValidFn, attachments: bool,
     ) -> Self {
         let padding = Padding(24.0, 16.0, 24.0, 8.0);

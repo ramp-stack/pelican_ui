@@ -5,7 +5,7 @@ pub mod avatar;
 pub mod list_item;
 pub mod text;
 mod media;
-pub use media::{Photo, PhotoView, Video, VideoView, NewVideo, AttachButton, VideoClip};
+pub use media::{PhotoView, VideoView, AttachButton};
 mod alert;
 pub use alert::Alert;
 mod text_input;
@@ -27,7 +27,7 @@ pub use qr_code::QRCode;
 mod qr_scanner;
 pub use qr_scanner::{QRCodeScanner, QrCodeFound};
 mod data_item;
-pub use data_item::{DataItem, Tabular};
+pub use data_item::{DataItem, Tabular, ValueItem};
 mod numerical_input;
 pub use numerical_input::*;
 mod keypad;
@@ -39,11 +39,12 @@ pub use typing::{TypingPanel, TypingIndicator};
 mod searchbar;
 pub use searchbar::{SearchBar, SearchbarEvent};
 mod sticker;
-pub use sticker::{Sticker, StickerView, StickerPack, StickerPackAction};
+pub use sticker::{StickerView, StickerPack, StickerPackAction};
 mod gif;
 pub use gif::{Gifs, Gif, GifPlayer, GifBatch, GifError, CheckedMediaPlayer};
 mod media_pages;
-pub use media_pages::{
-    MediaBadge, PlaybackView, PlaybackAction, ScrubPhase,
-    PlaybackBadge, PlaybackCallback, CameraView,
-};
+pub use media_pages::MediaBadge;
+mod camera;
+pub use camera::{CameraView, PhotoCaptured};
+mod playback;
+pub use playback::{PlaybackView, PlaybackState, PlaybackAction, ScrubPhase, PlaybackBadge, PlaybackCallback};

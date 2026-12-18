@@ -2,7 +2,9 @@ use ptsd::display::Opt;
 use prism::drawable::Component;
 use prism::drawable::shape::Variant;
 use prism::events::{DynEvent, ListenCallback, OnChange, OnEvent, on_change, on_event};
-use prism::hardware::{Image, Picked};
+use prism::hardware::Picked;
+use maverick_os::{Data, Image, ImageFormat, Pixel};
+use image::{ImageBuffer, Rgba, imageops};
 use prism::air::Instance;
 use prism::Context;
 use ptsd::layout::{Stack, Size, Offset, Padding};
@@ -14,7 +16,7 @@ use std::ops::ControlFlow;
 use crate::theme::{Theme, Color, Icons};
 use crate::Task;
 use crate::components::{
-    Rectangle, Icon, MaskedImage, Sticker, SendEvent, AttachmentEvent, StickerPack,
+    Rectangle, Icon, MaskedImage, SendEvent, AttachmentEvent, StickerPack,
     StickerPackAction,
 };
 use super::{GrowingGrid, PanelCell, CellFace, CellAction, TouchEnd};
@@ -26,14 +28,14 @@ pub struct StickerPanel {
     grid: GrowingGrid,
     #[skip] owner: Uuid,
     #[skip] pack: Option<Instance<StickerPack>>,
-    #[skip] stickers: Vec<Sticker>,
+    #[skip] stickers: Vec<Image>,
     #[skip] picking: Option<Picked<Image>>,
-    #[skip] making: Option<Task<Option<Sticker>>>,
+    #[skip] making: Option<Task<Vec<u8>>>,
     #[skip] side: Option<f32>,
     #[skip] theme: Theme,
 }
 impl StickerPanel {
-    pub fn new(theme: &Theme) -> Self {
+    pub fn new(theme: &Theme) -> StickerPanel {
         let owner = Uuid::new_v4();
         StickerPanel {
             layout: Stack::default(),
@@ -50,7 +52,8 @@ impl StickerPanel {
 }
 impl StickerPanel {
     pub fn refresh(&mut self) {
-        self.stickers = self.pack.as_ref().unwrap().pending().stickers.clone();
+        self.stickers = self.pack.as_ref().unwrap().pending().stickers.iter()
+            .map(|bytes| Image::read(bytes.as_slice()).unwrap()).collect();
         self.grid.empty();
     }
 }
@@ -104,7 +107,7 @@ impl OnChange<ControlFlow<GridView, ListenCallback>> for StickerPanel {
                                             Size::Static(side), Padding::default(),
                                         ),
                                         image: MaskedImage(
-                                            self.stickers[n - 1].image(),
+                                            self.stickers[n - 1].clone(),
                                             Variant::RoundedRectangle(12.0),
                                         ),
                                         outline: Opt::new(
@@ -160,7 +163,20 @@ impl OnChange<prism::hardware::PickResult<Image>> for StickerPanel {
     fn on_change(&mut self, _ctx: &mut Context, result: prism::hardware::PickResult<Image>) {
         self.picking = None;
         if let Ok(photo) = result {
-            self.making = Some(Task::spawn(move || Sticker::from_photo(&photo)));
+            self.making = Some(Task::spawn(move || {
+                let (width, height) = photo.dimensions;
+                let image = ImageBuffer::<Rgba<u8>, _>::from_raw(width, height, photo.as_ref()).unwrap();
+                let side = width.min(height);
+                let image = imageops::resize(
+                    &*imageops::crop_imm(&image, (width - side) / 2, (height - side) / 2, side, side),
+                    side.min(320), side.min(320), imageops::FilterType::Triangle,
+                );
+                let mut bytes = Vec::new();
+                Image::new(image.dimensions(), image.pixels().map(|pixel| Pixel {
+                    red: pixel[0], green: pixel[1], blue: pixel[2], alpha: pixel[3],
+                }).collect()).write(&mut bytes, ImageFormat::Png).unwrap();
+                bytes
+            }));
         }
     }
 }
@@ -168,14 +184,11 @@ impl OnChange<prism::hardware::PickResult<Image>> for StickerPanel {
     let Some(task) = &mut self.making else {return std::future::pending().await};
     match task.next().await {Some(result) => result, None => std::future::pending().await}
 })]
-impl OnChange<Option<Sticker>> for StickerPanel {
-    fn on_change(&mut self, ctx: &mut Context, made: Option<Sticker>) {
+impl OnChange<Vec<u8>> for StickerPanel {
+    fn on_change(&mut self, ctx: &mut Context, sticker: Vec<u8>) {
         self.making = None;
-        if let Some(sticker) = made {
-            self.pack.get_or_insert_with(|| StickerPack::mine(ctx))
-                .send(StickerPackAction::Add(sticker));
-            self.refresh();
-        }
+        self.pack.get_or_insert_with(|| StickerPack::mine(ctx)).send(StickerPackAction::Add(sticker));
+        self.refresh();
     }
 }
 #[on_event]
@@ -186,7 +199,7 @@ impl OnEvent<TouchEnd> for StickerPanel {
             match action {
                 CellAction::Sticker(sticker) => {
                     ctx.hardware.trigger_haptic();
-                    ctx.emit(AttachmentEvent(SendEvent::Sticker(sticker.clone())));
+                    ctx.emit(AttachmentEvent(SendEvent::Data(Data::Image(sticker.clone()))));
                 }
                 CellAction::NewSticker => self.picking = Some(ctx.hardware.pick()),
                 _ => {}

@@ -20,6 +20,10 @@ required-features = ["demo"]
 
 [dependencies]
 media = {package = "media2", version = "0.1.1"}
+maverick_os = {path = "../maverick_os"}
+serde = {version = "1", features = ["derive"]}
+serde_json = "1"
+ureq = {version = "2", features = ["json"]}
 uuid = { version = "1.16.0", features = ["v4", "js"] }
 include_dir = "0.7.4"
 rxing = {version = "0.9.4", default-features = false, features = ["decoders", "qrcode", "encoding_rs"]}

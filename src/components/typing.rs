@@ -3,7 +3,7 @@ use prism::events::{Timer, OnChange, on_change};
 use ptsd::{
     display::Bin,
     layout::{Column, Row, Stack, Offset, Size, Padding},
-    number::Value,
+    number::Watch,
 };
 
 use std::time::Duration;
@@ -21,11 +21,11 @@ use crate::{
 pub struct TypingPanel {
     layout: Column,
     indicators: Vec<TypingIndicator>,
-    #[skip] names: Value<Vec<Option<String>>>,
+    #[skip] names: Watch<Vec<Option<String>>>,
     #[skip] theme: Theme,
 }
 impl TypingPanel {
-    pub fn new(theme: &Theme, mut names: Value<Vec<Option<String>>>) -> Self {
+    pub fn new(theme: &Theme, mut names: Watch<Vec<Option<String>>>) -> Self {
         let indicators = names.value().iter()
             .map(|name| TypingIndicator::new(theme, name.as_deref())).collect();
         TypingPanel {layout: Column::start(12.0), indicators, names, theme: theme.clone()}

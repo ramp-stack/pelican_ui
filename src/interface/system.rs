@@ -13,7 +13,7 @@ use std::any::Any;
 
 use crate::theme::Color;
 use crate::components::text::Text;
-use crate::components::{Rectangle, Sticker, Gif, GifPlayer, Icon, MaskedImage};
+use crate::components::{Rectangle, Gif, GifPlayer, Icon, MaskedImage};
 mod key;
 mod keyboard;
 pub use keyboard::CustomKeyboard;
@@ -27,7 +27,7 @@ mod gif;
 pub use gif::{GifPanel, GifSearchEvent};
 
 #[derive(Debug, Clone)]
-enum CellAction {Emoji(String), Sticker(Sticker), NewSticker, Gif(Gif),}
+enum CellAction {Emoji(String), Sticker(maverick_os::Image), NewSticker, Gif(Gif),}
 
 #[derive(Debug, Clone, PartialEq)]
 struct GridView {

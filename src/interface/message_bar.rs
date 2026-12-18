@@ -7,8 +7,9 @@ use ptsd::display::{Bin, Opt, Dismissible, DismissEdge};
 use ptsd::interfaces::{ShowKeyboard, CustomKeyboardVisibilityChanged};
 use ptsd::interactions;
 use uuid::Uuid;
-use prism::hardware::Data;
-pub use ptsd::input::{ComposerDraft, MessageBarEvent};
+use prism::hardware::Data as ClipboardData;
+use maverick_os::Data;
+pub use ptsd::input::{ComposerDraft, MessageBarEvent, SendFn};
 
 use std::any::Any;
 use std::time::{Duration, Instant};
@@ -16,8 +17,8 @@ use std::collections::VecDeque;
 
 use crate::theme::{self, Theme, Icons, Variant, ButtonColorScheme};
 use crate::components::{
-    TextInput, TextInputEvent, AttachButton, SubmitFn, ValidFn, AttachmentEvent, SendEvent, Photo,
-    Sticker, Gif, MaskedImage, GifPlayer, Rectangle,
+    TextInput, TextInputEvent, AttachButton, SubmitFn, ValidFn, AttachmentEvent, SendEvent,
+    Gif, Gifs, MaskedImage, GifPlayer, Rectangle,
 };
 use crate::components::button::{GhostIconButton, IconButton, ButtonSize, ButtonStyle};
 use crate::Task;
@@ -28,48 +29,29 @@ pub struct MessageBar(MessageBarContent);
 impl MessageBar {
     pub fn new(
         theme: &Theme, placeholder: &str, bottom_padding: f32,
-        on_submit: impl FnMut(&mut Context, &mut String) + Clone + 'static, valid: impl ValidFn,
+        on_submit: impl SendFn, valid: impl ValidFn,
     ) -> Self {
         MessageBar(MessageBarContent::new(theme, placeholder, bottom_padding, on_submit, valid, true))
     }
 
     pub fn text_input(
         theme: &Theme, placeholder: &str, bottom_padding: f32,
-        on_submit: impl FnMut(&mut Context, &mut String) + Clone + 'static, valid: impl ValidFn,
+        on_submit: impl SendFn, valid: impl ValidFn,
     ) -> Self {
         MessageBar(MessageBarContent::new(theme, placeholder, bottom_padding, on_submit, valid, false))
     }
 
     pub fn field(&mut self) -> &mut TextInput {&mut self.0.field}
 
-    pub fn draft(&self) -> ComposerDraft {
-        ComposerDraft {
-            id: self.0.field.id(), text: self.0.field.value(),
-            attachments: self.0.drafts.clone(), preparing: self.0.preparing() > 0,
-        }
-    }
-
-    pub fn pending(&mut self, ctx: &mut Context, pending: bool) {
-        self.0.submission_pending = pending;
-        self.0.refresh_submission(ctx);
-    }
-
-    pub fn error(&mut self, ctx: &mut Context, error: Option<String>) {
-        self.0.field.error(error.map_or(Ok(()), Err));
-        self.0.field.refresh(ctx);
-    }
-
-    /// Commit only the text and attachments that the caller approved. Edits made
-    /// during an asynchronous check stay in the composer for a fresh submission.
-    pub fn commit(&mut self, ctx: &mut Context, approved: &ComposerDraft) -> bool {
-        let matches = !approved.preparing && self.0.preparing() == 0
-            && approved.id == self.0.field.id() && approved.text == self.0.field.value()
-            && approved.attachments.iter().map(|(id, _)| id)
-                .eq(self.0.drafts.iter().map(|(id, _)| id));
-        self.0.submission_pending = false;
-        self.0.refresh_submission(ctx);
-        if !matches {return false;}
-        self.0.submit(ctx)
+    pub fn deactivate(&mut self, ctx: &mut Context) {
+        self.0.initial = true;
+        self.0.custom_keyboard_visible = false;
+        self.0.show_panel(ctx, None);
+        self.0.field.error(Ok(()));
+        self.0.field.event(
+            ctx, &LayoutTree::default(), Box::new(ptsd::events::TextInput::Focused(false)),
+        );
+        ctx.emit(ShowKeyboard::Hide);
     }
 }
 impl Drawable for MessageBar {
@@ -111,7 +93,6 @@ impl Drawable for MessageBar {
         self.0.active = old.0.active;
         self.0.custom_keyboard_visible = old.0.custom_keyboard_visible;
         self.0.initial = old.0.initial;
-        self.0.submission_pending = old.0.submission_pending;
         self.0.drafts = old.0.drafts.clone();
         self.0.pasting = old.0.pasting.clone();
         self.0.toolbar.inner().attach = old.0.toolbar.inner_ref().attach.clone();
@@ -145,17 +126,16 @@ struct MessageBarContent {
     #[skip] bottom_padding: f32,
     #[skip] initial: bool,
     #[skip] theme: Theme,
-    #[skip] on_submit: Box<dyn SubmitFn>,
+    #[skip] on_submit: Box<dyn SendFn>,
     #[skip] valid: Box<dyn ValidFn>,
     #[skip] attachments: bool,
-    #[skip] submission_pending: bool,
     #[skip] drafts: Vec<(Uuid, SendEvent)>,
     #[skip] pasting: VecDeque<(Task<Option<SendEvent>>, Option<String>)>,
 }
 impl MessageBarContent {
     pub fn new(
         theme: &Theme, placeholder: &str, bottom_padding: f32,
-        on_submit: impl FnMut(&mut Context, &mut String) + Clone + 'static,
+        on_submit: impl SendFn,
         valid: impl ValidFn, attachments: bool,
     ) -> Self {
         let mut valid = Box::new(valid) as Box<dyn ValidFn>;
@@ -180,6 +160,7 @@ impl MessageBarContent {
         let buttons = pages.into_iter()
             .map(|(icon, action)| {
                 let looks = [colors.default, highlighted].map(|c| {
+                    let action = action.clone();
                     let layout = Stack::new(
                         Offset::Center, Offset::Center, Size::Fit, Size::Fit,
                         Padding(4.0, 6.0, 4.0, 8.0),
@@ -193,7 +174,7 @@ impl MessageBarContent {
                     );
                     interactions::Button::new(
                         face, None::<IconButton>, None::<IconButton>, None::<IconButton>,
-                        None::<IconButton>, move |ctx: &mut Context| ctx.emit(action), false,
+                        None::<IconButton>, move |ctx: &mut Context| ctx.emit(action.clone()), false,
                     )
                 });
                 let visible = action != MessageBarEvent::Panel(Panel::Emoji);
@@ -283,7 +264,6 @@ impl MessageBarContent {
             on_submit: Box::new(on_submit),
             valid,
             attachments,
-            submission_pending: false,
             drafts: Vec::new(),
             pasting: VecDeque::new(),
         }
@@ -293,7 +273,7 @@ impl MessageBarContent {
         if !self.attachments {return;}
         let keep_panel = matches!(
             (&attachment, self.active),
-            (SendEvent::Gif(_), Some(Panel::Gifs)) | (SendEvent::Sticker(_), Some(Panel::Stickers))
+            (SendEvent::Gif(_), Some(Panel::Gifs)) | (SendEvent::Data(Data::Image(_)), Some(Panel::Stickers))
         );
         self.drafts.push((Uuid::new_v4(), attachment));
         self.field.error(Ok(()));
@@ -337,7 +317,7 @@ impl MessageBarContent {
     }
 
     fn refresh_submission(&mut self, ctx: &mut Context) {
-        let ready = self.preparing() == 0 && !self.submission_pending;
+        let ready = self.preparing() == 0;
         self.field.additional_value(ctx, !self.drafts.is_empty());
         self.field.submit_on_enter(self.drafts.is_empty() && ready);
         self.field.submit_enabled(ctx, ready);
@@ -346,34 +326,36 @@ impl MessageBarContent {
     pub fn paste(&mut self, ctx: &mut Context) {
         let data = ctx.hardware.get_clipboard();
         if !self.attachments {
-            if let Some(Data::Text(text)) = data {
+            if let Some(ClipboardData::Text(text)) = data {
                 self.field.insert(ctx, &text);
                 self.field.error(Ok(()));
             }
             return;
         }
-        let sticker = Sticker::from_clipboard(ctx);
         let mut fallback = None;
         let prepare = match data {
-            Some(Data::Text(text)) => {
+            Some(ClipboardData::Text(text)) => {
                 if let Some(url) = Gif::pasted_url(&text) {
-                    let mut resolve = ptsd::media::Gifs::get(ctx).resolve(url);
+                    let mut resolve = Gifs::get(ctx).resolve(url);
                     fallback = Some(text);
                     Task::spawn(move || {
                         futures::executor::block_on(resolve.next()).flatten().map(SendEvent::Gif)
                     })
                 } else {self.field.insert(ctx, &text); self.field.error(Ok(())); return;}
             }
-            Some(Data::Image(image)) => Task::spawn(move || {
-                sticker.and_then(Sticker::from_bytes).map(SendEvent::Sticker)
-                    .or_else(|| Photo::from_image(&image).map(SendEvent::Photo))
+            Some(ClipboardData::Image(image)) => {
+                self.stage(ctx, SendEvent::Data(Data::Image(image)));
+                return;
+            }
+            Some(ClipboardData::Media(media)) => {
+                self.stage(ctx, SendEvent::Data(Data::Media(media)));
+                return;
+            }
+            Some(ClipboardData::File(path)) => Task::spawn(move || {
+                maverick_os::Image::read(std::io::Cursor::new(std::fs::read(path).ok()?)).ok()
+                    .map(|image| SendEvent::Data(Data::Image(image)))
             }),
-            Some(Data::File(path)) => Task::spawn(move || {
-                let bytes = std::fs::read(path).ok()?;
-                let image = media::Image::read(&*bytes).ok()?;
-                Photo::from_image(&image).map(SendEvent::Photo)
-            }),
-            _ => {self.field.error(Err("Copy a photo or text to paste here.".into())); return;}
+            None => {self.error(ctx, "Copy media or text to paste here.".into()); return;}
         };
         self.field.error(Ok(()));
         self.pasting.push_back((prepare, fallback));
@@ -381,22 +363,31 @@ impl MessageBarContent {
     }
 
     pub fn submit(&mut self, ctx: &mut Context) -> bool {
-        if self.submission_pending || self.preparing() > 0 {return false;}
-        if !self.attachments {
-            let mut text = self.field.value();
-            if self.valid.validate(ctx, &mut text) {return false;}
-            (self.on_submit)(ctx, &mut text);
-            self.field.set_value(ctx, &text);
-            self.refresh_drafts(ctx);
-            return true;
+        if self.preparing() > 0 {return false;}
+        let mut draft = ComposerDraft {
+            text: self.field.value(),
+            attachments: self.drafts.iter().map(|(_, attachment)| attachment.clone()).collect(),
+        };
+        if draft.attachments.is_empty() && draft.text.is_empty() {return false;}
+        if !self.attachments && self.valid.validate(ctx, &mut draft.text) {return false;}
+        if let Err(error) = (self.on_submit)(ctx, &mut draft) {
+            self.error(ctx, error);
+            self.field.refresh(ctx);
+            return false;
         }
-        if self.drafts.is_empty() && self.field.value().is_empty() {return false;}
-        for (_, attachment) in self.drafts.drain(..) {ctx.emit(attachment);}
-        let mut text = self.field.value();
-        if !text.is_empty() {(self.on_submit)(ctx, &mut text);}
-        self.field.set_value(ctx, "");
+        self.field.error(Ok(()));
+        if self.attachments {
+            self.drafts.clear();
+            self.field.set_value(ctx, "");
+        } else {self.field.set_value(ctx, &draft.text);}
         self.refresh_drafts(ctx);
         true
+    }
+
+    pub fn error(&mut self, ctx: &mut Context, message: String) {
+        if self.attachments {
+            ctx.emit(MessageBarEvent::Error {id: self.field.id(), message});
+        } else {self.field.error(Err(message));}
     }
 
     pub fn show_panel(&mut self, ctx: &Context, panel: Option<Panel>) {
@@ -475,8 +466,8 @@ impl MessageBarContent {
                     || !ctx.window.is_mobile,
             );
             let button = button.inner();
-            let selected = match button.action {
-                MessageBarEvent::Panel(panel) => self.active == Some(panel),
+            let selected = match &button.action {
+                MessageBarEvent::Panel(panel) => self.active == Some(*panel),
                 _ => false,
             };
             if button.selected != selected {
@@ -603,6 +594,7 @@ impl MessageBarContent {
                     self.drafts.retain(|(draft, _)| draft != id);
                     self.refresh_drafts(ctx);
                 }
+                MessageBarEvent::Error {..} | MessageBarEvent::DismissError(_) => {}
             }
         } else if let Some(ShowKeyboard::Show {..}) = event.downcast_ref() {
             if !searching {self.handoff_to_keyboard(ctx);}
@@ -644,7 +636,7 @@ impl OnChange<Option<SendEvent>> for MessageBarContent {
         } else {
             if let Some(text) = fallback {
                 self.field.insert(ctx, &text);
-            } else {self.field.error(Err("This clipboard image could not be opened.".into()));}
+            } else {self.error(ctx, "This clipboard image could not be opened.".into());}
             self.refresh_drafts(ctx);
         }
     }
@@ -722,15 +714,23 @@ impl DraftPreview {
     pub fn new(theme: &Theme, id: Uuid, attachment: &SendEvent) -> Self {
         let face: Box<dyn Drawable> = match attachment {
             SendEvent::Gif(gif) => Box::new(GifPlayer::thumbnail(theme, gif, (96.0, 96.0))),
-            attachment => {
-                let image = match attachment {
-                    SendEvent::Photo(photo) => photo.image(),
-                    SendEvent::Sticker(sticker) => sticker.image(),
-                    SendEvent::Video(video) => video.poster.image(),
-                    SendEvent::Gif(_) => unreachable!(),
-                };
-                Box::new(MaskedImage(image, prism::drawable::shape::Variant::RoundedRectangle(8.0)))
-            }
+            SendEvent::Data(Data::Image(image)) => Box::new(MaskedImage(
+                image.clone(), prism::drawable::shape::Variant::RoundedRectangle(8.0),
+            )),
+            SendEvent::Data(Data::Media(media)) => match media.video.cursor().video() {
+                Some(frame) => Box::new(MaskedImage(
+                    frame.image.clone(), prism::drawable::shape::Variant::RoundedRectangle(8.0),
+                )),
+                None => Box::new(crate::components::Icon::new(theme, Icons::Microphone, None, 48.0)),
+            },
+            SendEvent::Data(Data::Text(text)) => Box::new(crate::components::text::Text::new(
+                theme, text, crate::components::text::TextSize::Sm,
+                crate::components::text::TextStyle::Primary, prism::drawable::text::Align::Left, None,
+            )),
+            SendEvent::Data(Data::File(path)) => Box::new(crate::components::text::Text::new(
+                theme, &path.display().to_string(), crate::components::text::TextSize::Sm,
+                crate::components::text::TextStyle::Primary, prism::drawable::text::Align::Left, None,
+            )),
         };
         Self(
             Stack::new(

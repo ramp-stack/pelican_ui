@@ -49,11 +49,11 @@ dependencies = [
 [[package]]
 name = "air"
 version = "4.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a650a61f86d58d7d875fdcf59046332214cb88ee8ede673c3f71f87a1e45e45e"
 dependencies = [
  "chacha20-poly1305",
  "chrono",
+ "dyn-clone",
+ "erased-serde",
  "hex",
  "postcard",
  "secp256k1",
@@ -78,6 +78,7 @@ dependencies = [
  "air",
  "crossfire",
  "futures-util",
+ "log",
  "postcard",
  "rusqlite",
  "rustls",
@@ -3976,13 +3977,17 @@ dependencies = [
  "image 0.24.9",
  "include_dir",
  "linkify",
+ "maverick_os",
  "media2",
  "prism2",
  "ptsd2",
  "qrcode",
  "ramp2",
  "rxing",
+ "serde",
+ "serde_json",
  "unicode-segmentation",
+ "ureq",
  "uuid",
  "webbrowser",
 ]
@@ -4193,6 +4198,7 @@ name = "prism2"
 version = "3.1.0"
 dependencies = [
  "air",
+ "air_server",
  "downcast-rs 2.0.2",
  "dyn-clone",
  "erased-serde",
@@ -4200,9 +4206,12 @@ dependencies = [
  "futures",
  "futures-timer",
  "inventory",
+ "log",
  "media2",
  "prism_proc",
  "serde",
+ "serde_json",
+ "tokio",
  "wgpu_prism",
 ]
 
@@ -4263,11 +4272,9 @@ dependencies = [
  "hex",
  "image 0.24.9",
  "include_dir",
- "media2",
+ "maverick_os",
  "prism2",
  "serde",
- "serde_json",
- "ureq",
  "uuid",
 ]
 

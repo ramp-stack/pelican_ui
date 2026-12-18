@@ -4,29 +4,29 @@ use prism::drawable::text::Align;
 use ptsd::display::Bin;
 use ptsd::layout::{Row, Column, Size, Padding, Offset, Stack};
 use ptsd::interactions;
-use ptsd::Value;
+use ptsd::Watch;
 pub use ptsd::navigation::{NavigationEvent, AppPage, Flow, FlowContainer};
 
 use crate::theme::{self, Theme, Color, Variant, Icons};
 use crate::components::{Icon, AspectRatioImage, Rectangle, Circle, NotificationBadge};
 use crate::components::text::{TextStyle, Text};
-use crate::components::avatar::{Avatar, AvatarValue, AvatarSize};
+use crate::components::avatar::{Avatar, AvatarContent, AvatarSize};
 use crate::components::button::{Button, ButtonStyle, ButtonSize, ButtonWidth, IconButton};
 
 #[derive(Debug, Clone)]
 pub struct RootInfo {
     pub icon: Icons,
     pub label: String,
-    pub avatar: Option<AvatarValue>,
+    pub avatar: Option<Watch<AvatarContent>>,
     pub page: Option<Box<dyn AppPage>>,
-    pub badge: Value<bool>,
+    pub badge: Watch<bool>,
 }
 impl RootInfo {
-    pub fn icon(icon: Icons, label: &str, page: Box<dyn AppPage>, badge: impl Into<Value<bool>>) -> Self {
+    pub fn icon(icon: Icons, label: &str, page: Box<dyn AppPage>, badge: impl Into<Watch<bool>>) -> Self {
         RootInfo { icon, label: label.to_string(), avatar: None, page: Some(page), badge: badge.into() }
     }
 
-    pub fn avatar(avatar: impl Into<AvatarValue>, label: &str, page: Box<dyn AppPage>, badge: impl Into<Value<bool>>) -> Self {
+    pub fn avatar(avatar: impl Into<Watch<AvatarContent>>, label: &str, page: Box<dyn AppPage>, badge: impl Into<Watch<bool>>) -> Self {
         RootInfo {
             icon: Icons::Profile,
             label: label.to_string(),

@@ -1,9 +1,10 @@
+use ptsd::Watch;
 use prism::drawable::shape::Variant;
 use ptsd::layout::{Stack, Offset, Size, Padding, Row};
 use prism::Context;
 use prism::drawable::{Component, Drawable};
 use ptsd::interactions;
-pub use ptsd::avatar::{AvatarContent, AvatarIconStyle, AvatarValue};
+pub use ptsd::avatar::{AvatarContent, AvatarEvent, AvatarIconStyle};
 
 use crate::Callback;
 use crate::theme::{Theme, Color, Icons};
@@ -31,17 +32,17 @@ pub struct Avatar {
     #[skip] _size: AvatarSize,
     #[skip] _on_click: Option<Box<dyn Callback>>,
     #[skip] content: AvatarContent,
-    #[skip] value: AvatarValue,
+    #[skip] value: Watch<AvatarContent>,
     #[skip] pub flair: Option<(Icons, AvatarIconStyle)>,
     #[skip] theme: Theme,
 }
 impl Avatar {
     pub fn new(
-        theme: &Theme, content: impl Into<AvatarValue>, flair: Option<(Icons, AvatarIconStyle)>,
+        theme: &Theme, content: impl Into<Watch<AvatarContent>>, flair: Option<(Icons, AvatarIconStyle)>,
         size: AvatarSize, on_click: Option<Box<dyn Callback>>,
     ) -> Self {
         let mut value = content.into();
-        let content = value.current();
+        let content = value.value();
         let face = AvatarFace::new(theme, content.clone(), flair, size);
         let face: Box<dyn Drawable> = match on_click.clone() {
             Some(mut on_click) => {
@@ -83,6 +84,11 @@ impl Avatar {
     pub fn content(&self) -> &AvatarContent {&self.content}
 
     pub fn set_content(&mut self, content: AvatarContent) {
+        self.value.set(content.clone());
+        self.update_content(content);
+    }
+
+    pub fn update_content(&mut self, content: AvatarContent) {
         if self.content != content {
             let face = AvatarFace::new(&self.theme, content.clone(), self.flair, self._size);
             self.face = match self._on_click.clone() {
@@ -95,14 +101,77 @@ impl Avatar {
                 }
                 None => Box::new(face),
             };
-            self.value.set_content(content.clone());
+            
             self.content = content;
         }
     }
 }
 #[prism::events::on_change(self.value.changed())]
 impl prism::events::OnChange<AvatarContent> for Avatar {
-    fn on_change(&mut self, _: &mut Context, content: AvatarContent) {self.set_content(content);}
+    fn on_change(&mut self, _: &mut Context, content: AvatarContent) {self.update_content(content);}
+}
+
+#[derive(Clone, Component)]
+pub struct AvatarInput {
+    layout: Stack,
+    avatar: Avatar,
+    #[skip] id: uuid::Uuid,
+    #[skip] picked: Option<prism::hardware::Picked<prism::hardware::Image>>,
+    #[skip] form: Option<uuid::Uuid>,
+}
+impl std::fmt::Debug for AvatarInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AvatarInput").field("avatar", &self.avatar).finish()
+    }
+}
+impl AvatarInput {
+    pub fn new(
+        theme: &Theme, id: uuid::Uuid, content: AvatarContent,
+        flair: Option<(Icons, AvatarIconStyle)>, action: Option<Box<dyn Callback>>,
+    ) -> AvatarInput {
+        AvatarInput {
+            layout: Stack::default(), avatar: Avatar::new(theme, content, flair, AvatarSize::Xxl, action),
+            id, picked: None, form: None,
+        }
+    }
+
+    pub fn content(&self) -> &AvatarContent {self.avatar.content()}
+
+    pub fn set_content(&mut self, ctx: &mut Context, content: AvatarContent) {
+        self.picked = None;
+        self.avatar.set_content(content);
+        if let Some(form) = self.form {ctx.emit(ptsd::content::FormEvent::Refresh(form));}
+    }
+}
+#[prism::events::on_event]
+impl prism::events::OnEvent<AvatarEvent> for AvatarInput {
+    fn on(&mut self, ctx: &mut Context, event: AvatarEvent) -> Vec<Box<dyn prism::events::DynEvent>> {
+        match event {
+            AvatarEvent::Upload(id) if id == self.id => self.picked = Some(ctx.hardware.pick()),
+            AvatarEvent::Set(id, content) if id == self.id => self.set_content(ctx, content),
+            _ => return prism::events![event],
+        }
+        vec![]
+    }
+}
+#[prism::events::on_event]
+impl prism::events::OnEvent<ptsd::content::FormEvent> for AvatarInput {
+    fn on(&mut self, _: &mut Context, event: ptsd::content::FormEvent) -> Vec<Box<dyn prism::events::DynEvent>> {
+        if let ptsd::content::FormEvent::Bind(id) = event {self.form = Some(id);}
+        prism::events![event]
+    }
+}
+#[prism::events::on_change(async {
+    match &mut self.picked {
+        Some(picked) => picked.next().await,
+        None => std::future::pending().await,
+    }
+})]
+impl prism::events::OnChange<prism::hardware::PickResult<prism::hardware::Image>> for AvatarInput {
+    fn on_change(&mut self, ctx: &mut Context, result: prism::hardware::PickResult<prism::hardware::Image>) {
+        self.picked = None;
+        if let Ok(image) = result {self.set_content(ctx, AvatarContent::image(image));}
+    }
 }
 
 #[derive(Debug, Component, Clone)]
@@ -163,9 +232,7 @@ impl AvatarIcon {
             AvatarIconStyle::Secondary => {
                 (colors.get(ptsd::Background::Secondary), colors.get(ptsd::Text::Secondary))
             }
-            AvatarIconStyle::Brand => {
-                (colors.get(ptsd::Brand), colors.get(ptsd::Background::Primary))
-            }
+            AvatarIconStyle::Brand => (colors.get(ptsd::Brand), Color::white()),
             AvatarIconStyle::Success => (colors.get(ptsd::Status::Success), Color::white()),
             AvatarIconStyle::Warning => (colors.get(ptsd::Status::Warning), Color::white()),
             AvatarIconStyle::Danger => (colors.get(ptsd::Status::Danger), Color::white()),

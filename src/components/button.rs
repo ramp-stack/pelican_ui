@@ -4,7 +4,7 @@ use prism::drawable::{Drawable, Component};
 use ptsd::layout::{Wrap, Offset, Padding, Row, Size, Stack};
 use ptsd::interactions;
 use ptsd::display::Bin;
-use ptsd::Value;
+use ptsd::Watch;
 use ptsd::theme::{Color, TextSize};
 
 use crate::Callback;
@@ -377,7 +377,7 @@ impl GhostIconButton {
 
     pub fn with_badge(
         theme: &Theme, icon: Icons, layout: Stack,
-        on_click: impl FnMut(&mut Context, &Theme) + Clone + 'static, badge: Value<bool>,
+        on_click: impl FnMut(&mut Context, &Theme) + Clone + 'static, badge: Watch<bool>,
     ) -> GhostIconButton {
         let mut on_click = on_click;
         let colors = theme::ButtonColorSet::new(theme.colors(), Variant::Ghost);

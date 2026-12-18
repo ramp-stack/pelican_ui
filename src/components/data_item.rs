@@ -3,13 +3,36 @@
 use prism::drawable::Component;
 use prism::drawable::text::Align;
 use ptsd::layout::{Column, Row, Padding, Offset, Size};
-use ptsd::content::ContentChildren;
+use ptsd::content::{ContentBuilder, ContentChildren};
+use prism::Context;
+use std::ops::Range;
 use ptsd::theme::TextSize;
 
 use crate::components::text::{Text, TextStyle};
 use crate::components::button::{QuickActions, ActionData};
 use crate::components::list_item::ListItemGroup;
 use crate::theme::Theme;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ValueItem {
+    pub title: String,
+    pub data: String,
+}
+impl ValueItem {
+    pub fn new(title: &str, data: &str) -> Self {
+        ValueItem { title: title.to_string(), data: data.to_string() }
+    }
+
+    pub fn collection(ctx: &mut Context, theme: &Theme, items: Vec<ValueItem>) -> ContentChildren {
+        ContentChildren::deferred(ctx, Offset::Start, items.into_iter().map(|item| {
+            let theme = theme.clone();
+            let build: Box<dyn ContentBuilder> = Box::new(move |_: &mut Context, _: Range<usize>| {
+                vec![Box::new(Tabular::new(&theme, &item.title, &item.data))]
+            });
+            (1, vec![], Some(build))
+        }).collect(), Column::center(0.0))
+    }
+}
 
 #[derive(Debug, Component, Clone)]
 pub struct DataItem(

@@ -5,7 +5,7 @@ use prism::events::{
     ChildEvent, DynEvent, ListenCallback, ListenFuture, MouseButton, MouseEvent, MouseState, WindowEvent,
 };
 use prism::hardware::Player;
-use media::Image;
+use maverick_os::Image;
 use ptsd::events::Press;
 use ptsd::layout::{Stack, Offset, Size, Padding};
 use uuid::Uuid;
@@ -13,7 +13,6 @@ use uuid::Uuid;
 use std::any::Any;
 
 use crate::Context;
-use crate::components::Photo;
 use crate::theme::{BrandResources, Theme, Color, Icons};
 
 #[derive(Component, Clone, Debug)]
@@ -129,9 +128,9 @@ impl Clone for MediaViewport {
     }
 }
 impl MediaViewport {
-    pub fn new(photo: &Photo) -> Self {
+    pub fn new(photo: &Image) -> MediaViewport {
         MediaViewport {
-            media: Some(Box::new(photo.image())), dimensions: photo.size(),
+            media: Some(Box::new(photo.clone())), dimensions: photo.dimensions,
             centered: false, enabled: true, scale: 1.0,
             offset: (0.0, 0.0), drag: None, press: None, pinch: None,
         }

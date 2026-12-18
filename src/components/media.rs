@@ -1,19 +1,14 @@
 use prism::Context;
-use prism::air::{Instances, Instance};
 use prism::drawable::{Component, text::Align, shape::Variant};
 use prism::events::{Event, DynEvent, OnEvent, on_event, OnChange, on_change};
-use media::{Media, Format};
-use prism::hardware::{Picked, Player, Visual};
+use maverick_os::{Data, Image, Media};
+use prism::hardware::{Picked, Visual};
 use ptsd::display::Bin;
 use ptsd::interactions;
 use ptsd::layout::{Stack, Offset, Size, Padding};
-pub use ptsd::media::{Photo, Video, VideoClip, NewVideo};
 
-use std::collections::VecDeque;
-
-use crate::Task;
 use crate::theme::{Theme, Color, Icons};
-use crate::components::{Rectangle, Icon, SendEvent, AttachmentEvent};
+use crate::components::{Rectangle, Icon, SendEvent, AttachmentEvent, PlaybackView};
 use crate::components::button::GhostIconButton;
 use crate::components::images::MaskedImage;
 use crate::components::text::{Text, TextSize, TextStyle};
@@ -25,16 +20,16 @@ pub struct PhotoView {
     #[skip] size: (f32, f32),
 }
 impl PhotoView {
-    pub fn message(photo: &Photo) -> Self {
-        let (width, height) = (photo.size().0 as f32, photo.size().1 as f32);
+    pub fn message(photo: &Image) -> PhotoView {
+        let (width, height) = (photo.dimensions.0 as f32, photo.dimensions.1 as f32);
         let scale = (240.0 / width).min(320.0 / height);
         let size = ((width * scale).round(), (height * scale).round());
-        Self {
+        PhotoView {
             layout: Stack::new(
                 Offset::Center, Offset::Center, Size::Static(size.0), Size::Static(size.1),
                 Padding::default(),
             ),
-            image: MaskedImage(photo.image(), Variant::RoundedRectangle(16.0)),
+            image: MaskedImage(photo.clone(), Variant::RoundedRectangle(16.0)),
             size,
         }
     }
@@ -44,22 +39,20 @@ impl PhotoView {
 pub struct VideoView {
     layout: Stack,
     button: Option<interactions::Button>,
-    player: Option<Player>,
-    loading: Option<Bin<Stack, Badge>>,
+    player: Option<PlaybackView>,
     #[skip] id: uuid::Uuid,
-    #[skip] video: Video,
-    #[skip] clips: Option<Instances<VideoClip>>,
+    #[skip] video: Media,
     #[skip] theme: Theme,
 }
 impl VideoView {
-    pub fn message(theme: &Theme, video: &Video) -> Self {
+    pub fn message(theme: &Theme, video: &Media) -> VideoView {
         let id = uuid::Uuid::new_v4();
-        let poster = PhotoView::message(&video.poster);
-        let size = poster.size;
+        let poster = video.video.cursor().video().map(|frame| PhotoView::message(&frame.image));
+        let size = (240.0, poster.as_ref().map_or(96.0, |poster| poster.size.1.max(96.0)));
         let fill = |x: Offset, y: Offset, p: Padding| {
             Stack::new(x, y, Size::Static(size.0 - p.0 - p.2), Size::Static(size.1 - p.1 - p.3), p)
         };
-        let seconds = (video.duration_ms + 500) / 1000;
+        let seconds = video.duration().as_secs_f64().round() as u64;
         let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
         let duration = match h {0 => format!("{m}:{s:02}"), _ => format!("{h}:{m:02}:{s:02}"),};
         let face = VideoFace(
@@ -85,10 +78,8 @@ impl VideoView {
                 callback, false,
             )),
             player: None,
-            loading: None,
             id,
             video: video.clone(),
-            clips: None,
             theme: theme.clone(),
         }
     }
@@ -97,7 +88,6 @@ impl VideoView {
 impl OnEvent<VideoViewEvent> for VideoView {
     fn on(&mut self, ctx: &mut Context, event: VideoViewEvent) -> Vec<Box<dyn DynEvent>> {
         if matches!(event, VideoViewEvent::Play(id) if id == self.id) {
-            self.clips = Some(ctx.air.instances::<VideoClip>());
             self.load(ctx);
         }
         prism::events![event]
@@ -105,41 +95,8 @@ impl OnEvent<VideoViewEvent> for VideoView {
 }
 impl VideoView {
     pub fn load(&mut self, ctx: &mut Context) {
-        match VideoClip::find(ctx, self.video.clip) {
-            Some(mp4) => {
-                self.clips = None;
-                self.loading = None;
-                let player = Media::read(std::io::Cursor::new(mp4)).and_then(|media| {
-                    media.video.dimensions().ok_or("Media has no video track")?;
-                    ctx.hardware.player(media.player())
-                });
-                match player {
-                    Ok(player) => {player.start(); self.button = None; self.player = Some(player);}
-                    Err(_) => {
-                        self.loading = Some(Bin(
-                            Stack::fill(), Badge::label(&self.theme, "Unable to play video"),
-                        ))
-                    }
-                }
-            }
-            None => {
-                let layout = Stack::new(
-                    Offset::Center, Offset::Center, Size::Fill, Size::Fill, Padding::default(),
-                );
-                self.loading = Some(Bin(layout, Badge::label(&self.theme, "Loading…")));
-            }
-        }
-    }
-}
-#[on_change(async {
-    match &mut self.clips {
-        Some(source) => source.next().await,
-        None => std::future::pending().await,
-    }
-})]
-impl OnChange<Instance<VideoClip>> for VideoView {
-    fn on_change(&mut self, ctx: &mut Context, clip: Instance<VideoClip>) {
-        if clip.pending().id == self.video.clip {self.load(ctx);}
+        self.button = None;
+        self.player = Some(PlaybackView::new(ctx, &self.theme, self.video.clone()));
     }
 }
 
@@ -149,10 +106,9 @@ pub struct AttachButton {
     button: GhostIconButton,
     #[skip] id: uuid::Uuid,
     #[skip] picked: Option<Picked<Visual>>,
-    #[skip] preparing: VecDeque<Task<Option<SendEvent>>>,
 }
 impl AttachButton {
-    pub fn pending(&self) -> usize {usize::from(self.picked.is_some()) + self.preparing.len()}
+    pub fn pending(&self) -> usize {usize::from(self.picked.is_some())}
 
     pub fn new(theme: &Theme, layout: Stack) -> Self {
         let id = uuid::Uuid::new_v4();
@@ -164,7 +120,6 @@ impl AttachButton {
             button,
             id,
             picked: None,
-            preparing: VecDeque::new(),
         }
     }
 }
@@ -189,43 +144,14 @@ impl OnEvent<AttachButtonEvent> for AttachButton {
     }
 })]
 impl OnChange<prism::hardware::PickResult<Visual>> for AttachButton {
-    fn on_change(&mut self, _ctx: &mut Context, result: prism::hardware::PickResult<Visual>) {
+    fn on_change(&mut self, ctx: &mut Context, result: prism::hardware::PickResult<Visual>) {
         self.picked = None;
-        let prepare = match result {
-            Ok(Visual::Image(image)) => {
-                Task::spawn(move || Photo::from_image(&image).map(SendEvent::Photo))
-            }
-            Ok(Visual::Video(video)) => Task::spawn(move || {
-                let thumbnail = video.video.cursor().video()?;
-                let poster = Photo::encode(&thumbnail.image, 640, 75)?;
-                let format = video.video.format()
-                    .filter(|format| matches!(format, Format::Mp4_Mpeg4p2_Aac {..}))
-                    .unwrap_or(Format::Mp4_Mpeg4p2_Aac { bitrate: 8_000_000 });
-                let mut output = Vec::new();
-                for chunk in video.encode(format).expect("Could not encode selected video") {
-                    output.extend(chunk.expect("Could not encode selected video"));
-                }
-                Some(SendEvent::Video(NewVideo {
-                    mp4: output.into(),
-                    poster,
-                    duration: video.duration(),
-                }))
-            }),
+        let data = match result {
+            Ok(Visual::Image(image)) => Data::Image(image),
+            Ok(Visual::Video(video)) => Data::Media(video),
             Err(_) => return,
         };
-        self.preparing.push_back(prepare);
-    }
-}
-#[on_change(async {
-    match self.preparing.front_mut() {
-        Some(task) => task.next().await.flatten(),
-        None => std::future::pending().await,
-    }
-})]
-impl OnChange<Option<SendEvent>> for AttachButton {
-    fn on_change(&mut self, ctx: &mut Context, prepared: Option<SendEvent>) {
-        self.preparing.pop_front();
-        if let Some(send) = prepared {ctx.emit(AttachmentEvent(send));}
+        ctx.emit(AttachmentEvent(SendEvent::Data(data)));
     }
 }
 
@@ -238,7 +164,7 @@ impl Event for VideoViewEvent {
 }
 
 #[derive(Debug, Clone, Component)]
-struct VideoFace(Stack, PhotoView, Bin<Stack, Badge>, Bin<Stack, Badge>);
+struct VideoFace(Stack, Option<PhotoView>, Bin<Stack, Badge>, Bin<Stack, Badge>);
 
 #[derive(Debug, Clone, Component)]
 struct Badge(Stack, Rectangle, Option<Icon>, Option<Text>);

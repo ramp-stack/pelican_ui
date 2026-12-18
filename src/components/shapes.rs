@@ -3,7 +3,7 @@ use prism::drawable::{Component, Drawable, Shape, shape::Variant};
 use prism::events::{on_change, OnChange};
 use ptsd::display::{Bin, Opt};
 use ptsd::layout::{Stack, Size, Offset, Padding};
-use ptsd::Value;
+use ptsd::Watch;
 
 use crate::theme::{Color, Theme};
 
@@ -51,10 +51,10 @@ impl Default for Circle {
 
 #[derive(Debug, Component, Clone)]
 pub struct NotificationBadge(
-    Stack, Box<dyn Drawable>, Opt<Bin<Stack, (Circle, Circle)>>, #[skip] Value<bool>,
+    Stack, Box<dyn Drawable>, Opt<Bin<Stack, (Circle, Circle)>>, #[skip] Watch<bool>,
 );
 impl NotificationBadge {
-    pub fn new(theme: &Theme, content: impl Drawable, mut badge: Value<bool>) -> NotificationBadge {
+    pub fn new(theme: &Theme, content: impl Drawable, mut badge: Watch<bool>) -> NotificationBadge {
         let visible = badge.value();
         let dot = Bin(Stack::center(), (
             Circle::new(12.0, theme.colors().get(ptsd::Background::Primary), false),

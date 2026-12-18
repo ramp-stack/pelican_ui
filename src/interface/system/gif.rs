@@ -15,7 +15,7 @@ use std::ops::ControlFlow;
 use crate::theme::{Theme, Icons, Color};
 use crate::components::text::{Text, TextStyle, TextSize};
 use crate::Task;
-use crate::components::{Gif, GifPlayer, GifBatch, GifError, SendEvent, AttachmentEvent};
+use crate::components::{Gifs, Gif, GifPlayer, GifBatch, GifError, SendEvent, AttachmentEvent};
 use crate::components::{TextInput, TextInputEvent, Rectangle};
 use crate::components::button::GhostIconButton;
 use super::{GrowingGrid, PanelCell, CellFace, CellAction, TouchEnd};
@@ -141,7 +141,7 @@ impl OnChange<ControlFlow<GridView, ListenCallback>> for GifPanel {
                     if count < self.gifs.len() {
                         count += 12;
                     } else if self.more && self.fetch.is_none() && self.error.is_none() {
-                        self.fetch = Some(ptsd::media::Gifs::get(ctx).search(self.query.clone(), self.offset));
+                        self.fetch = Some(Gifs::get(ctx).search(self.query.clone(), self.offset));
                     }
                 }
 
@@ -272,7 +272,7 @@ impl OnEvent<GifSearchEvent> for GifPanel {
                     self.more = true;
                     self.error = None;
                     self.grid.clear();
-                    self.fetch = Some(ptsd::media::Gifs::get(ctx).search(self.query.clone(), 0));
+                    self.fetch = Some(Gifs::get(ctx).search(self.query.clone(), 0));
                     ctx.emit(GifSearchEvent::Close);
                 }
             }

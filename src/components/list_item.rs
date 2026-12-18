@@ -182,7 +182,7 @@ impl TitleRow {
         let layout = Row::new(4.0, Offset::Center, Size::Fit, Padding::default());
         let text =
             Text::new(theme, title, TextSize::H5, TextStyle::Heading, Align::Left, Some(1)).fit();
-        let flair = flair.map(|(name, color)| Icon::new(theme, name, Some(color), 16.0));
+        let flair = flair.map(|(name, color)| Icon::new(theme, name, Some(color), 20.0));
         TitleRow(
             layout, text, flair,
             badge.then(|| Circle::new(8.0, theme.colors().get(ptsd::Brand), false)),

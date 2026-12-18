@@ -173,8 +173,6 @@ impl SelectionInput {
         self.rows = rows;
         let status = if self.selection.selected.len() >= self.selector.limit && self.selector.limit > 1 {
             Some(format!("Choose up to {} items.", self.selector.limit))
-        } else if !self.selector.items.is_empty() && self.rows.is_empty() && !query.trim().is_empty() {
-            Some("No matching items.".into())
         } else {None};
         self.set_status(status);
     }

@@ -1,6 +1,9 @@
-use prism::events::{DynEvent, OnEvent, on_event, OnChange, on_change, self as event};
+use prism::events::{
+    ChangeHandler, DynEvent, ListenCallback, ListenFuture, OnEvent, on_event,
+    OnChange, on_change, self as event,
+};
 use prism::drawable::text::{Align, Text as BasicText};
-use prism::drawable::{Component, Drawable};
+use prism::drawable::{Component, Drawable, Drawables, Layout};
 use prism::Context;
 use ptsd::layout::{Padding, Column, Offset, Size, Row, Stack};
 use ptsd::display::{EitherOr, Opt, Bin};
@@ -41,13 +44,13 @@ impl std::fmt::Debug for dyn ValidFn {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {f.write_str("ValidFn")}
 }
 
-#[derive(Debug, Component, Clone)]
+#[derive(Debug, Clone)]
 pub struct TextInput {
     layout: Column,
     label: Option<Text>,
     pub inner: interactions::InputField,
     hint: EitherOr<Option<Text>, Text>,
-    #[skip] error: Option<String>,
+    error: Option<String>,
 }
 impl TextInput {
     pub fn new(
@@ -181,6 +184,33 @@ impl TextInput {
         self.hint.display_left(error.is_none());
         if let Some(error) = &error {self.hint.right().spans[0].text.clone_from(error);}
         self.error = error;
+    }
+}
+impl Component for TextInput {
+    fn children_mut(&mut self) -> Vec<&mut dyn Drawable> {
+        [self.label.drawables_mut(), self.inner.drawables_mut(), self.hint.drawables_mut()]
+            .into_iter().flatten().collect()
+    }
+    fn children(&self) -> Vec<&dyn Drawable> {
+        [self.label.drawables(), self.inner.drawables(), self.hint.drawables()]
+            .into_iter().flatten().collect()
+    }
+    fn layout(&mut self) -> &mut dyn Layout {&mut self.layout}
+    fn listen(&mut self) -> ListenFuture<'_, TextInput> {
+        let listeners = self.children_mut().into_iter().enumerate().map(|(index, child)| {
+            Box::pin(async move {
+                let callback = child.changed().await;
+                Box::new(move |target: &mut TextInput, ctx: &mut Context| {
+                    callback(target.children_mut()[index].as_any_mut(), ctx);
+                }) as ListenCallback<TextInput>
+            }) as ListenFuture<'_, TextInput>
+        }).collect();
+        Box::pin(ChangeHandler::select(listeners))
+    }
+    fn retain(&mut self, _: &mut Context, old: &dyn Drawable) {
+        if let Some(old) = old.downcast_ref::<TextInput>() && self.id() == old.id() {
+            self.retain_editing(old);
+        }
     }
 }
 impl Deref for TextInput {
