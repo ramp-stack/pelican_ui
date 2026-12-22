@@ -254,7 +254,7 @@ impl Drawable for Carousel {
             });
         }
         Box::pin(async move {
-            let callback = self.current.changed().await;
+            let callback = self.current.as_mut().changed().await;
             Box::new(move |target: &mut dyn Any, ctx: &mut Context| {
                 callback(target.downcast_mut::<Carousel>().unwrap().current.as_mut().as_any_mut(), ctx);
             }) as ListenCallback
