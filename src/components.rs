@@ -43,7 +43,7 @@ pub use sticker::{StickerView, StickerPack, StickerPackAction};
 mod gif;
 pub use gif::{Gifs, Gif, GifPlayer, GifBatch, GifError, CheckedMediaPlayer};
 mod media_pages;
-pub use media_pages::MediaBadge;
+pub use media_pages::{Carousel, MediaBadge};
 mod camera;
 pub use camera::{CameraView, PhotoCaptured};
 mod playback;

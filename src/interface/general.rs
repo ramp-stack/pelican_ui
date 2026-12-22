@@ -16,7 +16,7 @@ use crate::theme::{Theme, Icons};
 use crate::components::{Rectangle, ValidFn, Profile};
 use crate::components::text::{TextStyle, TextSize, Text};
 use crate::components::button::{GhostIconButton, PrimaryButton, SecondaryButton};
-use crate::components::avatar::AvatarGroup;
+use crate::components::avatar::{Avatar, AvatarGroup, AvatarSize};
 use crate::interface::system::CustomKeyboard;
 use crate::interface::message_bar::MessageBar;
 use crate::interface::navigation::{RootInfo, Navigator};
@@ -320,29 +320,8 @@ impl Header {
         avatar: Option<crate::components::avatar::AvatarContent>, exact_len: usize,
         info: Option<Box<dyn Callback>>,
     ) -> Self {
-        let mut header = {
-            let title: String = title.clone();
-            let closure = move |ctx: &mut Context, _: &Theme| {
-                (0..exact_len).for_each(|_| ctx.emit(NavigationEvent::Pop))
-            };
-
-            let center = MessageHeader::new(theme, title, profiles);
-            let left: Option<(Icons, Box<dyn Callback>)> = Some((Icons::Left, Box::new(closure)));
-            let right: Option<(Icons, Box<dyn Callback>)> =
-                info.map(|action| (Icons::Info, action));
-            let height = Size::custom(|heights| {
-                (heights[1].0.max(48.0) + 32.0, heights[1].1.max(48.0) + 32.0)
-            });
-            Header {
-                layout: Row::new(0.0, Offset::Center, height, Padding::default()),
-                left: HeaderIcon::new(theme, left, Padding(24.0, 16.0, 16.0, 16.0)),
-                center: Box::new(center),
-                right: HeaderIcon::new(theme, right, Padding(16.0, 16.0, 24.0, 16.0)),
-            }
-        };
-        if let Some(avatar) = avatar {
-            use crate::components::avatar::{Avatar, AvatarSize};
-            header.center = Box::new(Bin(
+        let center: Box<dyn Drawable> = match avatar {
+            Some(avatar) => Box::new(Bin(
                 Column::center(8.0),
                 (
                     Avatar::new(theme, avatar, None, AvatarSize::Sm, None),
@@ -350,9 +329,20 @@ impl Header {
                         theme, &title, TextSize::H4, TextStyle::Heading, Align::Center, None,
                     ),
                 ),
-            ));
+            )),
+            None => Box::new(MessageHeader::new(theme, title, profiles)),
+        };
+        Header {
+            layout: Row::new(0.0, Offset::Center, Size::custom(|heights| {
+                (heights[1].0.max(48.0) + 32.0, heights[1].1.max(48.0) + 32.0)
+            }), Padding::default()),
+            left: HeaderIcon::new(theme, Some((Icons::Left, Box::new(move |ctx: &mut Context, _: &Theme| {
+                (0..exact_len).for_each(|_| ctx.emit(NavigationEvent::Pop));
+            }))), Padding(24.0, 16.0, 16.0, 16.0)),
+            center,
+            right: HeaderIcon::new(theme, info.map(|action| (Icons::Info, action)),
+                Padding(16.0, 16.0, 24.0, 16.0)),
         }
-        header
     }
 
     pub fn new(theme: &Theme, center: impl Drawable, left: Option<(Icons, Box<dyn Callback>)>, right: Option<(Icons, Box<dyn Callback>)>) -> Self {
@@ -519,15 +509,18 @@ impl Bumper {
         }
     }
 
-    pub fn input(theme: &Theme, placeholder: &str, on_submit: impl ptsd::input::SendFn, valid: impl ValidFn) -> Self {
-        Bumper::composer(theme, placeholder, on_submit, valid, true)
+    pub fn input(
+        theme: &Theme, placeholder: &str, prepare: Option<ptsd::input::PrepareFn>,
+        on_submit: impl ptsd::input::SendFn, valid: impl ValidFn,
+    ) -> Self {
+        Bumper::composer(theme, placeholder, prepare, on_submit, valid, true)
     }
 
     pub fn text_input(
         theme: &Theme, placeholder: &str,
         on_submit: impl ptsd::input::SendFn, valid: impl ValidFn,
     ) -> Self {
-        Bumper::composer(theme, placeholder, on_submit, valid, false)
+        Bumper::composer(theme, placeholder, None, on_submit, valid, false)
     }
 
     pub fn message_bar(&mut self) -> Option<&mut MessageBar> {
@@ -609,12 +602,12 @@ impl Bumper {
     }
 
     fn composer(
-        theme: &Theme, placeholder: &str,
+        theme: &Theme, placeholder: &str, prepare: Option<ptsd::input::PrepareFn>,
         on_submit: impl ptsd::input::SendFn,
         valid: impl ValidFn, attachments: bool,
     ) -> Self {
         let padding = Padding(24.0, 16.0, 24.0, 8.0);
-        let bar = if attachments {MessageBar::new(theme, placeholder, padding.3, on_submit, valid)}
+        let bar = if attachments {MessageBar::new(theme, placeholder, padding.3, prepare, on_submit, valid)}
             else {MessageBar::text_input(theme, placeholder, padding.3, on_submit, valid)};
         let background = Bin(
             Stack::new(

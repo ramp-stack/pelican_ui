@@ -1,6 +1,6 @@
 use prism::drawable::{Component, shape::Variant};
 use prism::events::{Timer, OnChange, on_change};
-use maverick_os::{Media, Frame, Image, VideoFrame};
+use maverick_os::{Media, Frame, Image, Video, VideoFrame};
 use futures::channel::oneshot;
 use prism::hardware::{Player, PlaybackMode};
 use prism::Context;
@@ -233,6 +233,7 @@ pub struct GifPlayer {
     placeholder: Option<Rectangle>,
     #[skip] url: String,
     #[skip] loading: Option<GifLoad>,
+    #[skip] decoding: Option<Task<Result<Video, String>>>,
     #[skip] retry: Timer,
     #[skip] radius: f32,
     #[skip] color: Color,
@@ -257,6 +258,7 @@ impl GifPlayer {
             placeholder: Some(Rectangle::new(color, radius, None)),
             url: url.to_string(),
             loading: None,
+            decoding: None,
             retry: Timer::new(Duration::ZERO),
             radius,
             color,
@@ -279,6 +281,7 @@ impl GifPlayer {
             placeholder: Some(Rectangle::new(color, radius, None)),
             url: url.to_string(),
             loading: None,
+            decoding: None,
             retry: Timer::new(Duration::ZERO),
             radius,
             color,
@@ -291,6 +294,7 @@ impl GifPlayer {
         if active == self.active {return;}
         self.active = active;
         self.loading = None;
+        self.decoding = None;
         if active {self.retry.reset(Duration::ZERO);} else {self.retry.cancel();}
         if !active {
             self.image = None;
@@ -311,23 +315,36 @@ impl GifPlayer {
     }
 })]
 impl OnChange<Result<Arc<[u8]>, Instant>> for GifPlayer {
-    fn on_change(&mut self, ctx: &mut Context, result: Result<Arc<[u8]>, Instant>) {
+    fn on_change(&mut self, _ctx: &mut Context, result: Result<Arc<[u8]>, Instant>) {
         self.loading = None;
         let bytes = match result {
             Ok(bytes) => bytes,
             Err(at) => {self.retry.reset(at.saturating_duration_since(Instant::now())); return;}
         };
-        let player = Media::read(Cursor::new(bytes)).and_then(|media| {
+        self.decoding = Some(Task::spawn(move || Media::read(Cursor::new(bytes)).and_then(|media| {
             media.video.dimensions().ok_or("Media has no video track")?;
-            // GIF URLs may resolve to containers with audio. Keep only the
-            // video track so previews and messages never create audio output.
-            let mut player = media.video.player();
+            media.video.frames(Duration::ZERO..Duration::from_millis(100));
+            Ok(media.video)
+        })));
+    }
+}
+#[on_change(async {
+    match &self.decoding {
+        Some(source) => source.clone().await.unwrap(),
+        None => std::future::pending().await,
+    }
+})]
+impl OnChange<Result<Video, String>> for GifPlayer {
+    fn on_change(&mut self, ctx: &mut Context, result: Result<Video, String>) {
+        self.decoding = None;
+        let player = result.and_then(|video| {
+            let mut player = video.player();
             player.set_volume(0.0);
+            player.set_mode(PlaybackMode::Loop);
             ctx.hardware.player(player)
         });
         match player {
             Ok(player) => {
-                player.set_mode(PlaybackMode::Loop);
                 let frame = player.frame();
                 if let Some(frame) = &frame.video {self.show_frame(frame.image.clone());}
                 player.start();

@@ -10,6 +10,7 @@ use qrcode::{QrCode, EcLevel};
 
 use crate::theme::{Theme, Color};
 use crate::components::{Rectangle, AspectRatioImage, MaskedImage};
+use crate::Task;
 
 #[derive(Debug, Component, Clone)]
 pub struct QRCode(
@@ -17,15 +18,19 @@ pub struct QRCode(
     Rectangle,
     Bin<Stack, Box<dyn Drawable>>,
     Option<AspectRatioImage<Box<dyn Drawable>>>,
-    #[skip] Option<String>,
+    #[skip] Option<Task<Option<Image>>>,
     #[skip] Svg,
 );
 #[on_change(async {
-    match self.4.take() {Some(data) => data, None => std::future::pending().await}
+    match self.4.clone() {
+        Some(task) => task.await.flatten(),
+        None => std::future::pending().await,
+    }
 })]
-impl OnChange<String> for QRCode {
-    fn on_change(&mut self, _ctx: &mut Context, data: String) {
-        match QRCode::generate(&data) {
+impl OnChange<Option<Image>> for QRCode {
+    fn on_change(&mut self, _ctx: &mut Context, image: Option<Image>) {
+        self.4 = None;
+        match image {
             Some(image) => {
                 self.2.1 = Box::new(MaskedImage(image, Variant::RoundedRectangle(8.0)));
             }
@@ -37,7 +42,8 @@ impl OnChange<String> for QRCode {
     }
 }
 impl QRCode {
-    pub fn new(theme: &Theme, data: &str) -> Self {
+    pub fn new(theme: &Theme, data: &str) -> QRCode {
+        let data = data.to_string();
         let app_icon = theme.brand().app_icon.clone();
         let dummy_qr_code = theme.brand().qr_code.clone();
         let qr_size = 300.0;
@@ -53,12 +59,12 @@ impl QRCode {
             Rectangle::new(Color::white(), 8.0, None),
             Bin(layout, Box::new(MaskedImage(dummy_qr_code, Variant::RoundedRectangle(8.0)))),
             Some(AspectRatioImage::asset(theme.brand(), &app_icon, 64.0)),
-            Some(data.to_string()),
+            Some(Task::spawn(move || QRCode::generate(&data))),
             theme.brand().error.clone(),
         )
     }
 
-    pub fn default(theme: &Theme) -> Self {
+    pub fn default(theme: &Theme) -> QRCode {
         let app_icon = theme.brand().app_icon.clone();
         let dummy_qr_code = theme.brand().qr_code.clone();
         let qr_size = 300.0;
@@ -74,7 +80,7 @@ impl QRCode {
             Rectangle::new(Color::white(), 8.0, None),
             Bin(layout, Box::new(MaskedImage(dummy_qr_code, Variant::RoundedRectangle(8.0)))),
             Some(AspectRatioImage::asset(theme.brand(), &app_icon, 64.0)),
-            Some("https://ramp.com/design_systems/pelican_ui".to_string()),
+            Some(Task::spawn(|| QRCode::generate("https://ramp.com/design_systems/pelican_ui"))),
             theme.brand().error.clone(),
         )
     }

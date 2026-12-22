@@ -24,7 +24,7 @@ use crate::components::avatar::{AvatarSize, AvatarContent, Avatar};
 use crate::components::text::{Text, TextSize, TextStyle};
 
 #[derive(Clone, Debug)]
-pub enum MessageContent {Data(Data), Gif(Gif), System(String)}
+pub enum MessageContent {Data(Data), Gif(Gif), System(String), Sending}
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum Direction {Received, Sent,}
@@ -255,6 +255,7 @@ struct MessageButton {
 impl MessageButton {
     pub fn new(theme: &Theme, mut message: Message, room: Room) -> Self {
         let state = message.media.value();
+        let disabled = state.0 || matches!(message.body, MessageContent::Sending);
         let playback = Watch::shared(state.2.clone().unwrap_or_default());
         let callback_theme = theme.clone();
         let mut on_click = message.on_click;
@@ -264,7 +265,7 @@ impl MessageButton {
                 _TextMessage::media(theme, &message.body, room,
                     &(state.0, state.1, state.2.as_ref().map(|_| playback.clone()))), None::<_TextMessage>,
                 None::<_TextMessage>, None::<_TextMessage>, None::<_TextMessage>,
-                move |ctx: &mut Context| on_click(ctx, &callback_theme), false, state.0,
+                move |ctx: &mut Context| on_click(ctx, &callback_theme), false, disabled,
             ),
             media: message.media, state, playback, body: message.body, room, theme: theme.clone(),
         }
@@ -274,6 +275,7 @@ impl MessageButton {
 #[on_change(self.media.changed())]
 impl OnChange<(bool, bool, Option<PlaybackState>)> for MessageButton {
     fn on_change(&mut self, _: &mut Context, state: (bool, bool, Option<PlaybackState>)) {
+        let disabled = state.0 || matches!(self.body, MessageContent::Sending);
         let retain = if state.1 || self.state.1 {state.1 == self.state.1}
         else {
             match (&self.state.2, &state.2) {
@@ -292,9 +294,9 @@ impl OnChange<(bool, bool, Option<PlaybackState>)> for MessageButton {
                 _TextMessage::media(&self.theme, &self.body, self.room,
                     &(state.0, state.1, state.2.as_ref().map(|_| self.playback.clone()))), None::<_TextMessage>,
                 None::<_TextMessage>, None::<_TextMessage>, None::<_TextMessage>,
-                self.button.on_click().clone(), false, state.0,
+                self.button.on_click().clone(), false, disabled,
             );
-        } else {self.button.disable(state.0);}
+        } else {self.button.disable(disabled);}
         self.state = state;
     }
 }
@@ -353,7 +355,8 @@ pub enum _TextMessage {
 }
 impl _TextMessage {
     pub fn media(theme: &Theme, body: &MessageContent, room: Room, state: &(bool, bool, Option<Watch<PlaybackState>>)) -> Self {
-        if state.1 {_TextMessage::covered(theme, body)}
+        if matches!(body, MessageContent::Sending) {_TextMessage::new(theme, body, room)}
+        else if state.1 {_TextMessage::covered(theme, body)}
         else if state.0 || state.2.is_some() {_TextMessage::checking(theme, body, state.2.as_ref())}
         else {_TextMessage::new(theme, body, room)}
     }
@@ -454,6 +457,16 @@ impl _TextMessage {
 
     pub fn new(theme: &Theme, message: &MessageContent, style: Room) -> Self {
         match message {
+            MessageContent::Sending => _TextMessage::Checking {
+                layout: Stack::new(
+                    Offset::Center, Offset::Center, Size::Static(240.0), Size::Static(160.0),
+                    Padding::default(),
+                ),
+                background: Rectangle::new(
+                    theme.colors().get(colors::Background::Secondary), 16.0, None,
+                ),
+                preview: None,
+            },
             MessageContent::Data(Data::Text(message)) => {
                 if message.graphemes(true).count() == 1 && Font::is_emoji_grapheme(message) {
                     let text = Text::new(

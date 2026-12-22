@@ -54,11 +54,14 @@ impl Panels {
         }
     }
 
-    pub fn show(&mut self, page: Panel) {
-        self.emoji.display(page == Panel::Emoji);
-        self.stickers.display(page == Panel::Stickers);
-        self.gifs.display(page == Panel::Gifs);
-        if page == Panel::Gifs {self.gifs.inner().retry();} else {self.close_search();}
+    pub fn show(&mut self, page: Option<Panel>) {
+        if self.gifs.is_showing() && page != Some(Panel::Gifs) {
+            self.gifs.inner().deactivate();
+        }
+        self.emoji.display(page == Some(Panel::Emoji));
+        self.stickers.display(page == Some(Panel::Stickers));
+        self.gifs.display(page == Some(Panel::Gifs));
+        if page == Some(Panel::Gifs) {self.gifs.inner().retry();} else {self.close_search();}
     }
 
     pub fn searching(&self) -> bool {self.gifs.is_showing() && self.gifs.inner_ref().searching()}

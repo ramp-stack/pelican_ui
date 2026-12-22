@@ -354,7 +354,7 @@ impl OnEvent<PressEvent> for PanelCell {
             }
             PressEvent::Commit(_) => {}
             PressEvent::Cancel(id) => {if self.4.cancel(id) {self.press(false);}}
-            PressEvent::Claim(_) => {}
+            PressEvent::Claim(_) | PressEvent::ScrollPending {..} => {}
         }
         prism::events![event]
     }

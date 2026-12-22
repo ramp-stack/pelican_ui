@@ -252,6 +252,11 @@ impl Drawable for MediaViewport {
                     self.press = Some(id);
                     ctx.emit(Press::Claim(id));
                 }
+                Press::ScrollPending {id, position: Some(_)} if !self.centered && self.scale > 1.0 => {
+                    self.drag = None;
+                    self.press = Some(id);
+                    ctx.emit(Press::Claim(id));
+                }
                 Press::Cancel(id) if self.press == Some(id) => {
                     self.drag = None;
                     self.press = None;
@@ -281,6 +286,9 @@ impl Drawable for MediaViewport {
             (MouseState::ZoomEnded, _) => self.pinch = None,
             (MouseState::Pressed(MouseButton::Left), position) if !self.centered && self.scale > 1.0 => {
                 self.drag = position;
+            }
+            (MouseState::Scroll(dx, dy), Some(_)) if self.press.is_some() && self.drag.is_none() => {
+                self.pan((-dx, -dy), layout.0);
             }
             (MouseState::Moved | MouseState::Scroll(..), Some(position)) => {
                 if let Some(previous) = self.drag {

@@ -51,6 +51,12 @@ that already provides controls, or `FullScreen::new(theme, header, content, foot
 separate footer content. `MediaViewport`, `PlaybackView`, and `CameraView` supply media content
 without constructing their own pages or headers.
 
+`Carousel::new(ctx, count, index, build)` displays one item from a lazily built
+collection. The builder receives the item index and returns its drawable. Horizontal
+swipes change items within the collection's bounds; child gestures such as zooming,
+panning and video scrubbing retain priority. Leaving an item pauses its media and
+releases its viewer. The carousel can also be used as a page in an existing flow.
+
 The root `Interface` sets Prism's full-window background to the theme's `Background::Primary`.
 The fill extends behind the status bar and home indicator on iOS, while buttons, navigation,
 and page content stay inside the safe area. CHK applications receive this behavior automatically.
@@ -103,14 +109,19 @@ mobile keeps its native caret.
 the photo picker. Desktop also shows emoji. There is no keyboard-mode query or keyboard
 selection button, including when an application supplies a custom typing keyboard.
 
+`Bumper::input` accepts an optional attachment preparation callback. Each selected attachment
+keeps its preview while an independent task prepares its submission value. Send becomes available
+when those tasks finish; the prepared values stay with the draft through content refreshes and
+failed submissions. Removing an attachment discards its prepared value without sending it.
+
 On mobile, the toolbar appears while a native or custom keyboard is visible or a picker is active.
 Native visibility from `ctx.hardware.keyboard().visible()` includes opening, closing, and partial swipe
 dismissal while any part of the keyboard remains visible. The native keyboard request includes
 the measured toolbar height and its bottom padding as dismissal padding. The toolbar uses
 `Dismissible`: window movement absorbs the drag first, and further finger movement slides the
 toolbar away. It remains present until its drag or settling animation finishes. The Down button
-requests native dismissal and starts the same toolbar dismissal; its remaining slide waits while
-the window edge moves. Toolbar taps remain active, and captured drags cancel the pending tap.
+closes the picker immediately, cancels its drag and animation, and requests native keyboard dismissal.
+Toolbar taps remain active, and captured drags cancel the pending tap.
 Selecting a picker dismisses the text keyboard and shows the tray once the native keyboard is
 fully hidden. The toolbar then handles dragging the picker tray. Tapping the message input closes
 the tray and resumes typing.

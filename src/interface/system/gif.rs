@@ -114,6 +114,18 @@ impl GifPanel {
         self.bar = GifBar::new(&self.theme, self.searching());
         self.grid.invalidate();
     }
+
+    pub fn deactivate(&mut self) {
+        for row in &mut self.grid.grid().1 {
+            for cell in &mut row.1 {
+                if let Some(CellFace::Gif {player,..}) = &mut cell.2 {
+                    player.set_active(false);
+                }
+            }
+        }
+        self.grid.invalidate();
+    }
+
     pub fn resize_height(&mut self) {
         let height = PanelGrid::tray_height(self.width) - 48.0;
         self.grid.set_height(if self.searching() {
@@ -183,11 +195,10 @@ impl OnChange<ControlFlow<GridView, ListenCallback>> for GifPanel {
                 }
 
                 if !resized {
-                    let live = view.showing.start.saturating_sub(2)..view.showing.end + 2;
                     for (r, row) in self.grid.grid().1.iter_mut().enumerate() {
                         for cell in &mut row.1 {
                             if let Some(CellFace::Gif {player,..}) = &mut cell.2 {
-                                player.set_active(live.contains(&r));
+                                player.set_active(view.showing.contains(&r));
                             }
                         }
                     }
