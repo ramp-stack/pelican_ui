@@ -475,7 +475,7 @@ impl _TextMessage {
                     .fit();
                     _TextMessage::Emoji { layout: Stack::center(), text }
                 } else {
-                    let text = Text::linked(
+                    let mut text = Text::linked(
                         theme, message, TextSize::Md, TextStyle::Primary, Align::Left, None, true,
                     );
                     let background = match style {
@@ -497,10 +497,10 @@ impl _TextMessage {
                     let layout = Stack::new(
                         Offset::Center, Offset::Center, width, height, Padding::default(),
                     );
-                    let width = Size::custom(|widths| {
-                        let width = widths[0].1.min(250.0) + 4.0;
-                        (width, width)
-                    });
+                    let (_, natural) = text.request_width();
+                    let limit = natural.min(250.0) + 4.0;
+                    text.width = Some(limit.min(natural));
+                    let width = Size::Static((text.size().0.ceil() + 4.0).min(limit));
                     let text = Bin(
                         Stack::new(
                             Offset::Center, Offset::Center, width, Size::Fit,
