@@ -496,6 +496,10 @@ impl _TextMessage {
                     .fit();
                     _TextMessage::Emoji { layout: Stack::center(), text }
                 } else {
+                    let mut text = Text::linked(
+                        theme, message, TextSize::Md, TextStyle::Primary, Align::Left, None,
+                        style != Room::Room,
+                    );
                     let (layout, background, offset, width) = match style {
                         Room::Room => (Stack::start(), None, Offset::Start, Size::Fill),
                         Room::Direct(direction) | Room::Group(direction) => {
@@ -508,10 +512,11 @@ impl _TextMessage {
                                 Size::custom(|sizes| (sizes[1].0, (sizes[1].1 + 24.0).max(42.0))),
                                 Size::custom(|sizes| sizes[1]), Padding::default(),
                             );
-                            let width = Size::custom(|widths| {
-                                let width = widths[0].1.min(250.0) + 4.0;
-                                (width, width)
-                            });
+                            // Wrap at the original limit before fitting the bubble to the longest line.
+                            let (_, natural) = text.request_width();
+                            let limit = natural.min(250.0) + 4.0;
+                            text.width = Some(limit.min(natural));
+                            let width = Size::Static((text.size().0.ceil() + 4.0).min(limit));
                             (bubble, Some(Rectangle::new(color, 18.0, None)), Offset::Center, width)
                         }
                     };
@@ -519,10 +524,7 @@ impl _TextMessage {
                         layout, background,
                         text: Bin(
                             Stack::new(offset, Offset::Center, width, Size::Fit, Padding(0.0, 8.0, 0.0, 8.0)),
-                            Text::linked(
-                                theme, message, TextSize::Md, TextStyle::Primary, Align::Left, None,
-                                style != Room::Room,
-                            ),
+                            text,
                         ),
                     }
                 }
