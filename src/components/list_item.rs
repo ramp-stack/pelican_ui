@@ -195,10 +195,10 @@ struct RightData(Column, Text, Option<Text>);
 impl RightData {
     pub fn new(theme: &Theme, info: TitleSubtitle) -> Self {
         let title =
-            Text::new(theme, &info.title, TextSize::H5, TextStyle::Heading, Align::Left, Some(1))
+            Text::new(theme, &info.title, TextSize::H5, TextStyle::Heading, Align::Right, Some(1))
                 .fit();
         let subtitle = info.subtitle.map(|text| {
-            Text::new(theme, &text, TextSize::Xs, TextStyle::Secondary, Align::Left, Some(2)).fit()
+            Text::new(theme, &text, TextSize::Xs, TextStyle::Secondary, Align::Right, Some(2)).fit()
         });
         RightData(Column::end(4.0), title, subtitle)
     }
