@@ -8,6 +8,8 @@ mod media;
 pub use media::{PhotoView, VideoView, AttachButton};
 mod alert;
 pub use alert::Alert;
+mod card;
+pub use card::Card;
 mod text_input;
 pub use text_input::{TextInput, TextInputEvent, SubmitFn, ValidFn};
 mod radio;
