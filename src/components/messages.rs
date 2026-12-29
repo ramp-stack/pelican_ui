@@ -1,7 +1,10 @@
 #![allow(clippy::large_enum_variant)]
 use prism::air::Name;
 use prism::drawable::{Component, Drawable, Instruction, Item, LayoutTree, Rect};
-use prism::events::{DynEvent, ListenCallback, ListenFuture, MouseButton, MouseEvent, MouseState, OnChange, on_change};
+use prism::events::{
+    DynEvent, ListenCallback, ListenFuture, MouseButton, MouseEvent, MouseState,
+    OnChange, OnEvent, on_change, on_event,
+};
 use prism::drawable::text::{Align, Font};
 use prism::drawable::shape::Variant;
 use prism::Context;
@@ -9,7 +12,7 @@ use maverick_os::{Data, Image, Pixel};
 use ptsd::layout::{Stack, Column, Row, Offset, Size, Padding};
 use ptsd::display::Bin;
 use ptsd::utils::Timestamp;
-use ptsd::{colors, interactions, Watch};
+use ptsd::{colors, emitters, events, Watch};
 use unicode_segmentation::UnicodeSegmentation;
 pub use ptsd::media::{SendEvent, AttachmentEvent};
 use ptsd::media::Gif;
@@ -126,19 +129,10 @@ impl SystemMessageView {
 }
 
 #[derive(Debug, Clone, Component)]
-pub struct MessageGroup(Row, Option<Bin<Stack, Avatar>>, _MessageGroup);
+pub struct MessageGroup(Stack, _MessageGroup);
 impl MessageGroup {
     pub fn new(theme: &Theme, messages: Vec<Message>, timestamp: Timestamp, profile: Profile, room: Room) -> Self {
-        let avatar = Avatar::new(theme, profile.pfp.clone(), None, AvatarSize::Xs, None);
-
-        let (layout, avatar) = match room {
-            Room::Room => (Row::start(12.0), Some(Bin(Stack::default(), avatar))),
-            Room::Direct(Direction::Received) | Room::Direct(Direction::Sent) | Room::Group(_) => {
-                (Row::default(), None)
-            }
-        };
-
-        MessageGroup(layout, avatar, _MessageGroup::new(theme, messages, timestamp, profile, room))
+        MessageGroup(Stack::default(), _MessageGroup::new(theme, messages, timestamp, profile, room))
     }
 }
 
@@ -151,30 +145,32 @@ pub enum _MessageGroup {
 }
 impl _MessageGroup {
     pub fn new(theme: &Theme, messages: Vec<Message>, timestamp: Timestamp, profile: Profile, room: Room) -> Self {
-        let photo = profile.pfp.clone();
         let info = messages.last().filter(|message| message.show_info).map(|message| {
             MessageInfo::new(theme, profile.username, timestamp, room, message.status.as_deref())
         });
-        let msg = _TextMessages::new(theme, messages, room);
         match room {
-            Room::Room => _MessageGroup::Room { layout: Column::start(8.0), msg, info },
-            Room::Direct(Direction::Sent) => {
-                _MessageGroup::Direct { layout: Column::end(8.0), msg, info }
-            }
-            Room::Direct(Direction::Received) => {
-                _MessageGroup::Direct { layout: Column::start(8.0), msg, info }
-            }
-            Room::Group(Direction::Sent) => {
-                _MessageGroup::Group { layout: Column::end(8.0), msg, info }
-            }
-            Room::Group(Direction::Received) => {
-                let avatar = Avatar::new(theme, photo, None, AvatarSize::Xs, None);
-                _MessageGroup::ReceivedGroup {
-                    layout: Column::start(8.0),
-                    msg,
-                    info: info.map(|info| Bin(Row::center(8.0), (avatar, info))),
+            Room::Room => {
+                let mut header = Some((Avatar::new(theme, profile.pfp, None, AvatarSize::Xs, None), info));
+                _MessageGroup::Room {
+                    layout: Column::start(0.0), info: None,
+                    msg: _TextMessages(Bin(Column::start(8.0), messages.into_iter().map(|message| {
+                        emitters::Button::new(MessageButton::new(theme, message, room, header.take()))
+                    }).collect())),
                 }
             }
+            Room::Direct(direction) => _MessageGroup::Direct {
+                layout: if direction == Direction::Sent {Column::end(8.0)} else {Column::start(8.0)},
+                msg: _TextMessages::new(theme, messages, room), info,
+            },
+            Room::Group(Direction::Sent) => _MessageGroup::Group {
+                layout: Column::end(8.0), msg: _TextMessages::new(theme, messages, room), info,
+            },
+            Room::Group(Direction::Received) => _MessageGroup::ReceivedGroup {
+                layout: Column::start(8.0), msg: _TextMessages::new(theme, messages, room),
+                info: info.map(|info| Bin(Row::center(8.0), (
+                    Avatar::new(theme, profile.pfp, None, AvatarSize::Xs, None), info,
+                ))),
+            },
         }
     }
 
@@ -222,29 +218,28 @@ impl MessageInfo {
 }
 
 #[derive(Debug, Clone)]
-pub struct _TextMessages(Bin<Column, Vec<MessageButton>>);
+pub struct _TextMessages(Bin<Column, Vec<emitters::Button<MessageButton>>>);
 impl _TextMessages {
-    pub fn new(theme: &Theme, messages: Vec<Message>, room: Room) -> Self {
+    pub fn new(theme: &Theme, messages: Vec<Message>, room: Room) -> _TextMessages {
         let layout = match room {
             Room::Group(Direction::Sent) | Room::Direct(Direction::Sent) => Column::end(8.0),
-            Room::Group(Direction::Received) => {
-                let mut layout = Column::start(8.0);
-                layout.padding().0 = AvatarSize::Xs.get() + 8.0;
-                layout
-            }
-            Room::Direct(Direction::Received) => Column::start(8.0),
-            Room::Room => Column::start(0.0),
+            Room::Group(Direction::Received) => Column::new(
+                8.0, Offset::Start, Size::Fill, Padding(AvatarSize::Xs.get() + 8.0, 0.0, 0.0, 0.0), None,
+            ),
+            Room::Direct(Direction::Received) | Room::Room => Column::start(8.0),
         };
-
-        _TextMessages(Bin(layout, messages.into_iter()
-            .map(|message| MessageButton::new(theme, message, room)).collect()))
+        _TextMessages(Bin(layout, messages.into_iter().map(|message| {
+            emitters::Button::new(MessageButton::new(theme, message, room, None))
+        }).collect()))
     }
 }
 
 #[derive(Debug, Clone, Component)]
 struct MessageButton {
-    layout: Stack,
-    button: interactions::Button,
+    layout: Row,
+    avatar: Option<Avatar>,
+    content: Bin<Column, (Option<MessageInfo>, _TextMessage)>,
+    #[skip] on_click: Box<dyn Callback>,
     #[skip] media: Watch<(bool, bool, Option<PlaybackState>)>,
     #[skip] state: (bool, bool, Option<PlaybackState>),
     #[skip] playback: Watch<PlaybackState>,
@@ -253,29 +248,47 @@ struct MessageButton {
     #[skip] theme: Theme,
 }
 impl MessageButton {
-    pub fn new(theme: &Theme, mut message: Message, room: Room) -> Self {
+    pub fn new(theme: &Theme, mut message: Message, room: Room, header: Option<(Avatar, Option<MessageInfo>)>) -> MessageButton {
         let state = message.media.value();
-        let disabled = state.0 || matches!(message.body, MessageContent::Sending);
         let playback = Watch::shared(state.2.clone().unwrap_or_default());
-        let callback_theme = theme.clone();
-        let mut on_click = message.on_click;
-        MessageButton {
-            layout: Stack::default(),
-            button: interactions::Button::with_disabled(
-                _TextMessage::media(theme, &message.body, room,
-                    &(state.0, state.1, state.2.as_ref().map(|_| playback.clone()))), None::<_TextMessage>,
-                None::<_TextMessage>, None::<_TextMessage>, None::<_TextMessage>,
-                move |ctx: &mut Context| on_click(ctx, &callback_theme), false, disabled,
+        let (layout, avatar, info) = match header {
+            Some((avatar, info)) => (Row::start(12.0), Some(avatar), info),
+            None if room == Room::Room => (
+                Row::new(0.0, Offset::Start, Size::Fit, Padding(AvatarSize::Xs.get() + 12.0, 0.0, 0.0, 0.0)),
+                None, None,
             ),
+            None => (Row::default(), None, None),
+        };
+        MessageButton {
+            layout, avatar,
+            content: Bin(
+                if room == Room::Room {Column::start(8.0)}
+                else {Column::new(0.0, Offset::Start, Size::Fit, Padding::default(), None)},
+                (info, _TextMessage::media(theme, &message.body, room,
+                    &(state.0, state.1, state.2.as_ref().map(|_| playback.clone())))),
+            ),
+            on_click: message.on_click,
             media: message.media, state, playback, body: message.body, room, theme: theme.clone(),
         }
+    }
+}
+
+#[on_event]
+impl OnEvent<events::Button> for MessageButton {
+    fn on(&mut self, ctx: &mut Context, event: events::Button) -> Vec<Box<dyn DynEvent>> {
+        if event == events::Button::Pressed(true) && !self.state.0
+            && !matches!(self.body, MessageContent::Sending)
+        {
+            ctx.hardware.trigger_haptic();
+            (self.on_click)(ctx, &self.theme);
+        }
+        vec![]
     }
 }
 
 #[on_change(self.media.changed())]
 impl OnChange<(bool, bool, Option<PlaybackState>)> for MessageButton {
     fn on_change(&mut self, _: &mut Context, state: (bool, bool, Option<PlaybackState>)) {
-        let disabled = state.0 || matches!(self.body, MessageContent::Sending);
         let retain = if state.1 || self.state.1 {state.1 == self.state.1}
         else {
             match (&self.state.2, &state.2) {
@@ -290,13 +303,11 @@ impl OnChange<(bool, bool, Option<PlaybackState>)> for MessageButton {
         };
         self.playback.set(state.2.clone().unwrap_or_default());
         if !retain {
-            self.button = interactions::Button::with_disabled(
-                _TextMessage::media(&self.theme, &self.body, self.room,
-                    &(state.0, state.1, state.2.as_ref().map(|_| self.playback.clone()))), None::<_TextMessage>,
-                None::<_TextMessage>, None::<_TextMessage>, None::<_TextMessage>,
-                self.button.on_click().clone(), false, disabled,
+            self.content.inner().1 = _TextMessage::media(
+                &self.theme, &self.body, self.room,
+                &(state.0, state.1, state.2.as_ref().map(|_| self.playback.clone())),
             );
-        } else {self.button.disable(disabled);}
+        }
         self.state = state;
     }
 }
@@ -311,16 +322,26 @@ impl Drawable for _TextMessages {
     fn event(&mut self, ctx: &mut Context, layout: &LayoutTree, event: Box<dyn DynEvent>) {
         // Resolve a link before the enclosing message button opens its details.
         // Mobile scroll containers only deliver this press after accepting a tap.
-        if let Some(MouseEvent {position: Some(position), state: MouseState::Pressed(MouseButton::Left)})
-            = event.downcast_ref::<MouseEvent>() {
-            for instruction in self.draw(layout, (0.0, 0.0), (0.0, 0.0, layout.0.0, layout.0.1)) {
-                let (x, y, width, height) = instruction.bound;
-                if position.0 < x || position.0 >= x + width || position.1 < y || position.1 >= y + height {continue;}
-                if let Item::Text(text) = instruction.item
-                    && let Some(url) = Text::link_at(&text, (position.0 - instruction.offset.0, position.1 - instruction.offset.1)) {
-                        Text::open_link(&url);
-                        return;
-                    }
+        if let Some(MouseEvent {position: Some((x, y)), state: MouseState::Pressed(MouseButton::Left)})
+            = event.downcast_ref::<MouseEvent>()
+        {
+            for (button, &(offset, ref row)) in self.0.iter().zip(&layout.1) {
+                let (width, height) = row.0;
+                if *x < offset.0 || *x >= offset.0 + width || *y < offset.1 || *y >= offset.1 + height {
+                    continue;
+                }
+                if !matches!(button.1.body, MessageContent::Data(Data::Text(_))) {break;}
+                let bound = (offset.0, offset.1, width, height);
+                let body = button.draw(row, offset, bound).into_iter().rev().find_map(|item| {
+                    if let Item::Text(text) = item.item {Some((text, item.offset))} else {None}
+                });
+                if let Some((text, origin)) = body
+                    && let Some(url) = Text::link_at(&text, (x - origin.0, y - origin.1))
+                {
+                    Text::open_link(&url);
+                    return;
+                }
+                break;
             }
         }
         self.0.event(ctx, layout, event);
@@ -475,43 +496,34 @@ impl _TextMessage {
                     .fit();
                     _TextMessage::Emoji { layout: Stack::center(), text }
                 } else {
-                    let text = Text::linked(
-                        theme, message, TextSize::Md, TextStyle::Primary, Align::Left, None, true,
-                    );
-                    let background = match style {
-                        Room::Group(Direction::Sent) | Room::Direct(Direction::Sent) => {
-                            Some(theme.colors().get(colors::Brand))
+                    let (layout, background, offset, width) = match style {
+                        Room::Room => (Stack::start(), None, Offset::Start, Size::Fill),
+                        Room::Direct(direction) | Room::Group(direction) => {
+                            let color = match direction {
+                                Direction::Sent => theme.colors().get(colors::Brand),
+                                Direction::Received => theme.colors().get(colors::Background::Secondary),
+                            };
+                            let bubble = Stack::new(
+                                Offset::Center, Offset::Center,
+                                Size::custom(|sizes| (sizes[1].0, (sizes[1].1 + 24.0).max(42.0))),
+                                Size::custom(|sizes| sizes[1]), Padding::default(),
+                            );
+                            let width = Size::custom(|widths| {
+                                let width = widths[0].1.min(250.0) + 4.0;
+                                (width, width)
+                            });
+                            (bubble, Some(Rectangle::new(color, 18.0, None)), Offset::Center, width)
                         }
-                        Room::Group(Direction::Received) | Room::Direct(Direction::Received) => {
-                            Some(theme.colors().get(colors::Background::Secondary))
-                        }
-                        Room::Room => None,
                     };
-
-                    let width = Size::custom(move |h: Vec<(f32, f32)>| {
-                        (h.last().unwrap().0, (h.last().unwrap().1 + 24.0).max(42.0))
-                    });
-                    let height = Size::custom(move |h: Vec<(f32, f32)>| {
-                        (h.last().unwrap().0, h.last().unwrap().1)
-                    });
-                    let layout = Stack::new(
-                        Offset::Center, Offset::Center, width, height, Padding::default(),
-                    );
-                    let width = Size::custom(|widths| {
-                        let width = widths[0].1.min(250.0) + 4.0;
-                        (width, width)
-                    });
-                    let text = Bin(
-                        Stack::new(
-                            Offset::Center, Offset::Center, width, Size::Fit,
-                            Padding(0.0, 8.0, 0.0, 8.0),
-                        ),
-                        text,
-                    );
                     _TextMessage::Text {
-                        layout,
-                        background: background.map(|c| Rectangle::new(c, 18.0, None)),
-                        text,
+                        layout, background,
+                        text: Bin(
+                            Stack::new(offset, Offset::Center, width, Size::Fit, Padding(0.0, 8.0, 0.0, 8.0)),
+                            Text::linked(
+                                theme, message, TextSize::Md, TextStyle::Primary, Align::Left, None,
+                                style != Room::Room,
+                            ),
+                        ),
                     }
                 }
             }
