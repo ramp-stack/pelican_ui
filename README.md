@@ -51,6 +51,10 @@ that already provides controls, or `FullScreen::new(theme, header, content, foot
 separate footer content. `MediaViewport`, `PlaybackView`, and `CameraView` supply media content
 without constructing their own pages or headers.
 
+Pass the active Maverick hardware handle to `CameraView::new(theme, hardware, on_capture)`.
+Pinching adjusts the camera when it supports zoom. The shutter returns the latest preview
+frame. On devices without camera zoom, the preview and shutter use the same centered crop.
+
 `Carousel::new(ctx, count, index, build)` displays one item from a lazily built
 collection. The builder receives the item index and returns its drawable. Horizontal
 swipes change items within the collection's bounds; child gestures such as zooming,

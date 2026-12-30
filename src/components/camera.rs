@@ -1,7 +1,7 @@
 use prism::drawable::{Component, text::Align};
 use prism::events::{ChildEvent, DynEvent, Event, MediaEvent, OnChange, OnEvent, Timer, WindowEvent, on_change, on_event};
 use prism::hardware::{Camera, VideoFrame};
-use maverick_os::Image;
+use maverick_os::{Hardware, Image};
 use ptsd::layout::{Column, Offset, Padding, Size, Stack};
 use ptsd::navigation::NavigationChanged;
 use uuid::Uuid;
@@ -34,11 +34,11 @@ pub struct CameraView {
     #[skip] finished: bool,
 }
 impl CameraView {
-    pub fn new(theme: &Theme, on_capture: Box<dyn PhotoCaptured>) -> Self {
+    pub fn new(theme: &Theme, hardware: Hardware, on_capture: Box<dyn PhotoCaptured>) -> Self {
         let token = Uuid::new_v4();
         CameraView {
             layout: Stack::new(Offset::Center, Offset::End, Size::Fill, Size::Fill, Padding::default()),
-            preview: MediaViewport::camera(true),
+            preview: MediaViewport::camera(hardware, true),
             controls: FullScreenOverlay::new(theme, CaptureControls {
                 layout: Column::new(12.0, Offset::Center, Size::Fill, Padding::new(16.0), None),
                 notice: None,
@@ -90,6 +90,11 @@ impl CameraView {
             self.start.reset(Duration::ZERO);
         }
     }
+
+    fn finish(&mut self, ctx: &mut Context, image: Image) {
+        self.finished = true;
+        (self.on_capture)(ctx, image);
+    }
 }
 #[on_event]
 impl OnEvent<CapturePhoto> for CameraView {
@@ -101,8 +106,8 @@ impl OnEvent<CapturePhoto> for CameraView {
             let zoom = self.preview.zoom();
             self.camera = None;
             self.disable(true);
-            self.capture = Some(Task::spawn(move || {
-                if zoom > 1.0 {
+            if zoom > 1.0 {
+                self.capture = Some(Task::spawn(move || {
                     let (source_width, source_height) = image.dimensions;
                     let width = ((source_width as f32 / zoom).round() as u32).max(1);
                     let height = ((source_height as f32 / zoom).round() as u32).max(1);
@@ -113,8 +118,8 @@ impl OnEvent<CapturePhoto> for CameraView {
                         pixels.extend_from_slice(&row[left..left + width as usize]);
                     }
                     Image::new((width, height), pixels)
-                } else {image}
-            }));
+                }));
+            } else {self.finish(ctx, image);}
         }
         vec![]
     }
@@ -158,10 +163,7 @@ impl OnChange<Option<Image>> for CameraView {
         self.capture = None;
         if self.finished {return;}
         match photo {
-            Some(photo) => {
-                self.finished = true;
-                (self.on_capture)(ctx, photo);
-            }
+            Some(photo) => self.finish(ctx, photo),
             None => self.error("This photo could not be captured. Please try again."),
         }
     }
