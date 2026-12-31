@@ -524,7 +524,7 @@ impl Bumper {
     }
 
     pub fn message_bar(&mut self) -> Option<&mut MessageBar> {
-        self.content.children.first_mut().and_then(|child| child.downcast_mut::<MessageBar>())
+        self.content.children.1.first_mut().and_then(|child| child.downcast_mut::<MessageBar>())
     }
 
     pub fn alert(theme: &Theme, message: &str, action: Option<crate::components::button::ActionData>) -> Self {
@@ -546,14 +546,21 @@ impl Bumper {
         }
     }
 
+    pub fn set_alert(&mut self, alert: Option<Alert>) {
+        self.content.alert = alert.map(|alert| Bin(Stack::new(
+            Offset::Center, Offset::Center, Size::Fill, Size::Fit,
+            Padding(24.0, 0.0, 24.0, 0.0),
+        ), alert));
+    }
+
     pub fn on_click(&mut self) -> Vec<&mut Box<dyn ptsd::utils::Callback>> {
-        self.content.children.iter_mut()
+        self.content.children.1.iter_mut()
             .filter_map(|child| child.downcast_mut::<PrimaryButton>().map(|b| b.1.on_click()))
             .collect::<Vec<_>>()
     }
 
     pub fn disable(&mut self, disable: bool) {
-        for child in &mut self.content.children {
+        for child in &mut self.content.children.1 {
             if let Some(button) = child.downcast_mut::<PrimaryButton>() {button.1.disable(disable);}
         }
     }
@@ -626,12 +633,17 @@ impl Bumper {
 
 #[derive(Debug, Component, Clone)]
 pub struct BumperContent {
-    layout: Row,
-    children: Vec<Box<dyn Drawable>>,
+    layout: Column,
+    alert: Option<Bin<Stack, Alert>>,
+    children: Bin<Row, Vec<Box<dyn Drawable>>>,
 }
 impl BumperContent {
     pub fn new(children: Vec<Box<dyn Drawable>>, padding: Padding) -> Self {
-        BumperContent { layout: Row::new(0.0, Offset::Center, Size::Fit, padding), children }
+        BumperContent {
+            layout: Column::new(0.0, Offset::Center, Size::Fit, Padding::default(), None),
+            alert: None,
+            children: Bin(Row::new(0.0, Offset::Center, Size::Fit, padding), children),
+        }
     }
 }
 
